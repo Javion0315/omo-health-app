@@ -1,7 +1,10 @@
 import http from "node:http";
 import fs from "node:fs";
-import { resolve, extname } from "node:path";
+import { resolve, relative, isAbsolute, extname } from "node:path";
 const root = resolve(".output/public");
+const config = JSON.parse(
+  fs.readFileSync(new URL("./vercel.json", import.meta.url), "utf8"),
+);
 const types = {
   ".js": "text/javascript",
   ".css": "text/css",
@@ -18,19 +21,50 @@ const types = {
 };
 http
   .createServer((req, res) => {
-    let path = resolve(
-      root,
-      "." + new URL(req.url, "http://localhost").pathname,
+    let pathname;
+    try {
+      pathname = decodeURIComponent(
+        new URL(req.url, "http://localhost").pathname,
+      );
+    } catch {
+      res.writeHead(400).end();
+      return;
+    }
+    if (pathname.includes("\\") || pathname.includes("\0")) {
+      res.writeHead(400).end();
+      return;
+    }
+    let path = resolve(root, "." + pathname);
+    const rel = relative(root, path);
+    if (rel.startsWith("..") || isAbsolute(rel)) {
+      res.writeHead(403).end();
+      return;
+    }
+    const headers = Object.fromEntries(
+      config.headers
+        .filter((rule) => rule.source === "/(.*)" || rule.source === pathname)
+        .flatMap((rule) => rule.headers.map(({ key, value }) => [key, value])),
     );
-    if (
-      !path.startsWith(root + "/") ||
-      !fs.statSync(path, { throwIfNoEntry: false })?.isFile()
-    )
-      path = root + "/index.html";
+    if (!fs.statSync(path, { throwIfNoEntry: false })?.isFile()) {
+      const rewrite = config.rewrites.find(({ source }) => {
+        if (!source.endsWith("/:path*")) return pathname === source;
+        const base = source.slice(0, -"/:path*".length);
+        return pathname === base || pathname.startsWith(base + "/");
+      });
+      if (pathname === "/" || rewrite)
+        path = resolve(root, "." + (rewrite?.destination || "/index.html"));
+      else {
+        res
+          .writeHead(404, { ...headers, "Content-Type": "text/plain" })
+          .end("Not found");
+        return;
+      }
+    }
     res.writeHead(200, {
+      ...headers,
       "Content-Type": types[extname(path)] || "application/octet-stream",
-      "X-Content-Type-Options": "nosniff",
     });
-    fs.createReadStream(path).pipe(res);
+    if (req.method === "HEAD") res.end();
+    else fs.createReadStream(path).pipe(res);
   })
   .listen(4173, "127.0.0.1");

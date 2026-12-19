@@ -1,5 +1,10 @@
 name: verify
-on: [push, pull_request]
+# CI validates code; Vercel Git Integration owns deployments.
+on:
+  push:
+    branches: [master, "feature/**"]
+  pull_request:
+    branches: [master]
 permissions:
   contents: read
 jobs:
@@ -18,3 +23,4 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
+      - run: pnpm audit
