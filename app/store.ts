@@ -1,0 +1,115 @@
+import { defineStore } from "pinia";
+import { initial, Local } from "../infrastructure/repo";
+import { demo } from "../infrastructure/demo";
+import { filterRows, type EventRow } from "../domain/model";
+import { label, title } from "../domain/words";
+import {
+  HeartPulse,
+  Utensils,
+  GlassWater,
+  Leaf,
+  Scale,
+  Pill,
+  Moon,
+  Stethoscope,
+  NotebookPen,
+} from "@lucide/vue";
+export const icons = {
+  symptom: HeartPulse,
+  feeding: Utensils,
+  hydration: GlassWater,
+  elimination: Leaf,
+  weight: Scale,
+  medication: Pill,
+  behavior: Moon,
+  medical_visit: Stethoscope,
+  other: NotebookPen,
+};
+export const repo = new Local();
+export const link = (e: EventRow) =>
+  (e.category === "medical_visit" ? "/medical/" : "/records/") + e.id;
+export const useHealth = defineStore("health", () => {
+  const data = shallowRef(initial()),
+    ready = ref(false),
+    busy = ref(false),
+    error = ref(""),
+    notice = ref(""),
+    creating = ref(false);
+  const lang = computed(() => data.value.settings.locale);
+  const t = (k: string) => label(k, lang.value);
+  const tr = (zh: string, en: string) => (lang.value === "en" ? en : zh);
+  const pet = computed(() =>
+    data.value.pets.find((p) => p.isDemo === data.value.settings.demoMode),
+  );
+  const rows = computed(() =>
+    filterRows(data.value.events.filter((e) => e.petId === pet.value?.id)),
+  );
+  const files = (id: string) =>
+    data.value.files.filter((f) => f.eventId === id);
+  const date = (e: EventRow, time = true) =>
+    new Intl.DateTimeFormat(lang.value, {
+      timeZone: e.timezone,
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      ...(time ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : {}),
+    }).format(new Date(e.occurredAt));
+  let timer: ReturnType<typeof setTimeout>;
+  function flash(k: string) {
+    notice.value = k;
+    clearTimeout(timer);
+    timer = setTimeout(() => (notice.value = ""), 2400);
+  }
+  async function run(fn: () => Promise<unknown>, path?: string, msg = "") {
+    if (busy.value) return;
+    busy.value = true;
+    error.value = "";
+    try {
+      await fn();
+      data.value = await repo.read();
+      ready.value = true;
+      if (path) {
+        creating.value = false;
+        await navigateTo(path);
+      }
+      if (msg) flash(msg);
+    } catch (e) {
+      const m = e instanceof Error ? e.message : "";
+      error.value =
+        e instanceof Error && e.name === "QuotaExceededError"
+          ? "limit"
+          : ["limit", "format", "stale", "invalid"].includes(m)
+            ? m
+            : e instanceof Error && ["ZodError", "SyntaxError"].includes(e.name)
+              ? "invalid"
+              : "error";
+    } finally {
+      busy.value = false;
+    }
+  }
+  const start = (reset = false) =>
+    run(async () => {
+      const d = structuredClone(data.value);
+      await demo(d, reset);
+      await repo.replace(d);
+    }, "/");
+  return {
+    data,
+    ready,
+    busy,
+    error,
+    notice,
+    creating,
+    lang,
+    t,
+    tr,
+    pet,
+    rows,
+    files,
+    date,
+    run,
+    start,
+    flash,
+    title: (e: EventRow) => title(e, lang.value),
+  };
+});

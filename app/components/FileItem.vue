@@ -1,0 +1,57 @@
+<script setup lang="ts">
+import { Download, Trash2, FileText } from "@lucide/vue";
+import { options, type FileRow } from "../../domain/model";
+import { useHealth } from "../store";
+const props = defineProps<{ file: FileRow; editable?: boolean }>();
+defineEmits<{ remove: []; classify: [value: string] }>();
+const s = useHealth(),
+  url = URL.createObjectURL(props.file.blob),
+  failed = ref(false);
+onUnmounted(() => URL.revokeObjectURL(url));
+</script>
+<template>
+  <div class="file">
+    <img
+      v-if="file.mimeType.startsWith('image')"
+      :src="url"
+      :alt="file.filename"
+      @error="failed = true"
+    />
+    <video
+      v-else-if="file.mimeType.startsWith('video')"
+      :src="url"
+      controls
+      playsinline
+      preload="metadata"
+      @error="failed = true"
+    />
+    <FileText v-else />
+    <div class="grow min-w-0">
+      <a :href="url" :download="file.filename"
+        ><Download />{{ file.filename }}</a
+      >
+      <small v-if="failed">{{
+        s.tr("無法預覽，請下載開啟。", "Preview unavailable. Download to open.")
+      }}</small>
+      <select
+        v-if="editable"
+        :aria-label="s.t('documentType')"
+        :value="file.documentType"
+        @change="$emit('classify', ($event.target as HTMLSelectElement).value)"
+      >
+        <option v-for="k in options.documentType" :key="k" :value="k">
+          {{ s.t(k) }}
+        </option></select
+      ><small v-else>{{ s.t(file.documentType) }}</small>
+    </div>
+    <button
+      v-if="editable"
+      type="button"
+      class="danger"
+      :aria-label="s.t('delete') + ' ' + file.filename"
+      @click="$emit('remove')"
+    >
+      <Trash2 />
+    </button>
+  </div>
+</template>

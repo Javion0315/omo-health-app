@@ -1,0 +1,47 @@
+{
+  "name": "omo-health",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.15 <25"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt generate && node headers.mjs",
+    "preview": "node serve.mjs",
+    "lint": "eslint app domain infrastructure tests",
+    "typecheck": "nuxt typecheck",
+    "test": "vitest run tests/unit",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/lora": "^5.3.1",
+    "@internationalized/date": "^3.12.4",
+    "@lucide/vue": "^1.94.0",
+    "@nuxtjs/i18n": "^10.8.0",
+    "@pinia/nuxt": "^1.0.4",
+    "@vite-pwa/nuxt": "^2.0.5",
+    "dexie": "^4.4.7",
+    "nuxt": "^4.7.1",
+    "pinia": "^4.1.1",
+    "vue": "^3.5.48",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "eslint-plugin-vue": "^10.13.0",
+    "fake-indexeddb": "^6.2.9",
+    "prettier": "^3.10.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.3"
+  }
+}

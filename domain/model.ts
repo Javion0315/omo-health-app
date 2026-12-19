@@ -1,0 +1,306 @@
+import { z } from "zod";
+import {
+  parseDateTime,
+  toZoned,
+  fromDate,
+  toCalendarDateTime,
+} from "@internationalized/date";
+export const zone = z
+  .string()
+  .max(80)
+  .refine((v) => {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: v });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+export const wall = (iso: string, tz: string) =>
+  toCalendarDateTime(fromDate(new Date(iso), tz))
+    .toString()
+    .slice(0, 16);
+export const utc = (local: string, tz: string) =>
+  toZoned(parseDateTime(local), tz, "reject").toDate().toISOString();
+export const now = () => new Date().toISOString();
+export const uid = () => crypto.randomUUID();
+const iso = z.iso.datetime(),
+  id = z.uuid(),
+  short = z.string().trim().max(160),
+  required = short.min(1),
+  note = z.string().max(3000),
+  day = z.union([z.iso.date(), z.literal("")]);
+export const petSchema = z.strictObject({
+  id,
+  name: required,
+  species: z.literal("cat"),
+  breed: short,
+  sex: z.enum(["", "female", "male"]),
+  birthDate: day,
+  neuteredStatus: z.enum(["", "yes", "no"]),
+  allergies: note,
+  medicalHistory: note,
+  avatar: z.literal("tabby"),
+  createdAt: iso,
+  updatedAt: iso,
+  isDemo: z.boolean(),
+});
+export type Pet = z.infer<typeof petSchema>;
+export function blankPet(): Pet {
+  return {
+    id: uid(),
+    name: "",
+    species: "cat",
+    breed: "",
+    sex: "",
+    birthDate: "",
+    neuteredStatus: "",
+    allergies: "",
+    medicalHistory: "",
+    avatar: "tabby",
+    createdAt: now(),
+    updatedAt: now(),
+    isDemo: false,
+  };
+}
+export const settings = z.strictObject({
+  locale: z.enum(["zh-TW", "en"]),
+  displayTimezone: zone,
+  demoMode: z.boolean(),
+  schemaVersion: z.literal(1),
+  preferences: z.strictObject({}),
+});
+export const cats = [
+  "symptom",
+  "feeding",
+  "hydration",
+  "elimination",
+  "weight",
+  "medication",
+  "behavior",
+  "medical_visit",
+  "other",
+] as const;
+export type Cat = (typeof cats)[number];
+export const options = {
+  symptomType: [
+    "vomit",
+    "movement",
+    "diarrhea",
+    "appetiteLoss",
+    "cough",
+    "sneeze",
+    "other",
+  ],
+  sex: ["female", "male"],
+  neuteredStatus: ["yes", "no"],
+  method: ["measured", "estimated"],
+  kind: ["urine", "stool"],
+  visitType: ["routine", "emergency", "follow", "other"],
+  foodType: ["wet", "dry", "other"],
+  meal: ["before", "after", "unrelated"],
+  currency: ["TWD", "CAD", "USD", "EUR", "JPY", "GBP", "HKD", "AUD"],
+  unit: ["kg", "lb", "g"],
+  waterUnit: ["ml", "L"],
+  foodUnit: ["g", "oz", "can"],
+  doseUnit: ["mg", "ml", "tablet", "g", "drop"],
+  route: ["oral", "topical", "injection", "other"],
+  response: ["yes", "no"],
+  documentType: [
+    "receipt",
+    "prescription",
+    "blood",
+    "urinalysis",
+    "xray",
+    "ultrasound",
+    "vaccine",
+    "clinical",
+    "discharge",
+    "surgery",
+    "referral",
+    "other",
+  ],
+} as const;
+const opt = (k: keyof typeof options) => z.enum(options[k]).optional();
+const num = z.number().nonnegative().max(1e7).optional(),
+  count = z.number().int().positive().max(9999).optional(),
+  txt = short.optional(),
+  long = note.optional(),
+  links = z.array(id).max(500).optional();
+const shapes = {
+  symptom: {
+    symptomType: z.enum(options.symptomType),
+    count,
+    appearance: txt,
+    context: txt,
+    meal: opt("meal"),
+    durationSeconds: num,
+    bodyPart: txt,
+    response: opt("response"),
+  },
+  feeding: {
+    foodName: txt,
+    foodType: opt("foodType"),
+    amount: num,
+    foodUnit: opt("foodUnit"),
+    appetite: txt,
+  },
+  hydration: {
+    amount: num,
+    waterUnit: opt("waterUnit"),
+    method: opt("method"),
+  },
+  elimination: { kind: opt("kind"), count, appearance: txt },
+  weight: {
+    weightValue: z.number().positive().max(100000),
+    unit: z.enum(options.unit),
+  },
+  medication: {
+    drug: txt,
+    dose: num,
+    doseUnit: opt("doseUnit"),
+    route: opt("route"),
+    relatedEventIds: links,
+    observed: long,
+    suspected: long,
+  },
+  behavior: { activity: txt, sleep: txt, unusual: long },
+  medical_visit: {
+    clinicName: required,
+    country: txt,
+    city: txt,
+    veterinarianName: txt,
+    visitType: opt("visitType"),
+    reason: note.trim().min(1),
+    veterinaryAssessment: long,
+    examinations: long,
+    treatments: long,
+    prescriptions: long,
+    cost: num,
+    currency: opt("currency"),
+    followUpAt: z.iso.date().optional(),
+    careInstructions: long,
+    relatedEventIds: links,
+  },
+  other: {},
+};
+export function fields(c: Cat, s?: string) {
+  return Object.keys(shapes[c]).filter(
+    (k) =>
+      c !== "symptom" ||
+      ["symptomType", "context"].includes(k) ||
+      (s === "movement"
+        ? ["durationSeconds", "bodyPart", "response"]
+        : s === "vomit"
+          ? ["count", "appearance", "meal"]
+          : s === "diarrhea"
+            ? ["count", "appearance"]
+            : ["count"]
+      ).includes(k),
+  );
+}
+const variant = <C extends Cat>(c: C) =>
+  z.strictObject({
+    id,
+    petId: id,
+    category: z.literal(c),
+    occurredAt: iso,
+    timezone: zone,
+    notes: note,
+    createdAt: iso,
+    updatedAt: iso,
+    isDemo: z.boolean(),
+    details: z.strictObject(shapes[c]),
+  });
+const base = z.discriminatedUnion("category", [
+  variant("symptom"),
+  variant("feeding"),
+  variant("hydration"),
+  variant("elimination"),
+  variant("weight"),
+  variant("medication"),
+  variant("behavior"),
+  variant("medical_visit"),
+  variant("other"),
+]);
+export const eventSchema = base.refine(
+  (e) => e.category !== "weight" || kg(e) <= 50,
+);
+export type EventRow = z.infer<typeof base>;
+export function kg(e: EventRow): number {
+  return e.category === "weight"
+    ? e.details.weightValue *
+        { kg: 1, g: 0.001, lb: 0.45359237 }[e.details.unit]
+    : 0;
+}
+export const related = (e: EventRow) =>
+  "relatedEventIds" in e.details ? e.details.relatedEventIds || [] : [];
+export const attachment = z.strictObject({
+  id,
+  eventId: id,
+  filename: z
+    .string()
+    .min(1)
+    .max(240)
+    .regex(/^[^/\\\p{Cc}\u202e]+$/u),
+  mimeType: required,
+  size: z.number().int().positive(),
+  blob: z.instanceof(Blob),
+  documentType: z.enum(options.documentType),
+  createdAt: iso,
+  isDemo: z.boolean(),
+});
+export type FileRow = z.infer<typeof attachment>;
+export const MB = 1_000_000;
+const formats: Record<string, [string, number, string, number]> = {
+  jpg: ["image/jpeg", 10, "ÿØÿ", 0],
+  jpeg: ["image/jpeg", 10, "ÿØÿ", 0],
+  png: ["image/png", 10, "\x89PNG\r\n\x1a\n", 0],
+  webp: ["image/webp", 10, "WEBP", 8],
+  mp4: ["video/mp4", 50, "ftyp", 4],
+  mov: ["video/quicktime", 50, "ftyp", 4],
+  webm: ["video/webm", 50, "\x1aEß£", 0],
+  pdf: ["application/pdf", 20, "%PDF-", 0],
+};
+export async function checkFile(f: FileRow) {
+  attachment.parse(f);
+  const fmt = formats[f.filename.split(".").pop()!.toLowerCase()];
+  if (
+    !f.filename.includes(".") ||
+    !Array.isArray(fmt) ||
+    f.mimeType !== fmt[0] ||
+    f.blob.type !== fmt[0] ||
+    f.size !== f.blob.size
+  )
+    throw Error("format");
+  if (f.size > fmt[1] * MB) throw Error("limit");
+  const bytes = String.fromCharCode(
+    ...new Uint8Array(await f.blob.slice(0, 24).arrayBuffer()),
+  );
+  if (
+    !bytes.startsWith(fmt[2], fmt[3]) ||
+    (fmt[2] === "WEBP" && !bytes.startsWith("RIFF")) ||
+    /ftyp(heic|heix|mif1|avif)/.test(bytes)
+  )
+    throw Error("format");
+}
+export function filterRows(
+  rows: EventRow[],
+  from = "",
+  to = "",
+  cat = "",
+  clinic = "",
+) {
+  return rows
+    .filter((e) => {
+      const d = wall(e.occurredAt, e.timezone).slice(0, 10);
+      return (
+        (!from || d >= from) &&
+        (!to || d <= to) &&
+        (!cat || cat === e.category) &&
+        (!clinic ||
+          (e.category === "medical_visit" && e.details.clinicName === clinic))
+      );
+    })
+    .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));
+}
