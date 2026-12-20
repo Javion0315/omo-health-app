@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { initial, Local } from "../infrastructure/repo";
 import { demo } from "../infrastructure/demo";
-import { filterRows, type EventRow } from "../domain/model";
+import { filterRows, type Episode, type EventRow } from "../domain/model";
 import { label, title } from "../domain/words";
 import {
   HeartPulse,
@@ -44,8 +44,15 @@ export const useHealth = defineStore("health", () => {
   const rows = computed(() =>
     filterRows(data.value.events.filter((e) => e.petId === pet.value?.id)),
   );
-  const files = (id: string) =>
-    data.value.files.filter((f) => f.eventId === id);
+  const fileIndex = computed(() => {
+    const map = new Map<string, typeof data.value.files>();
+    for (const f of data.value.files) {
+      if (!map.has(f.eventId)) map.set(f.eventId, []);
+      map.get(f.eventId)!.push(f);
+    }
+    return map;
+  });
+  const files = (id: string) => fileIndex.value.get(id) || [];
   const date = (e: EventRow, time = true) =>
     new Intl.DateTimeFormat(lang.value, {
       timeZone: e.timezone,
@@ -93,7 +100,24 @@ export const useHealth = defineStore("health", () => {
       await demo(d, reset);
       await repo.replace(d);
     }, "/");
+  const episodes = computed(() =>
+    data.value.episodes.filter((e) => e.petId === pet.value?.id),
+  );
+  function saveEpisode(ep: Episode, erase = false) {
+    if (ep.petId !== pet.value?.id) return;
+    return run(
+      () =>
+        repo.change((d) => {
+          d.episodes = d.episodes.filter((a) => a.id !== ep.id);
+          if (!erase) d.episodes.unshift(ep);
+        }),
+      undefined,
+      erase ? "deleted" : "saved",
+    );
+  }
   return {
+    episodes,
+    saveEpisode,
     data,
     ready,
     busy,

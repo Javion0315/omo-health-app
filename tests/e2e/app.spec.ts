@@ -5,9 +5,9 @@ async function start(p: Page) {
   await expect(p.locator("h1")).toHaveText("健康總覽");
 }
 const file = (p: Page) => p.locator("input[multiple]");
-const save = async (p: Page) => {
+const save = async (p: Page, destination = "健康時間軸") => {
   await p.getByRole("button", { name: "儲存", exact: true }).click();
-  await expect(p.locator("h1")).toHaveText("健康時間軸");
+  await expect(p.locator("h1")).toHaveText(destination);
 };
 test("journey, print, persistence, editing and deletion", async ({
   page: p,
@@ -22,6 +22,8 @@ test("journey, print, persistence, editing and deletion", async ({
   });
   await start(p);
   await p.locator(".quick a").first().click();
+  if (!(await p.getByLabel("補充觀察").isVisible()))
+    await p.getByText(/補充詳細資訊/).click();
   await p.getByLabel("補充觀察").fill("Demo meal 42");
   await file(p).setInputFiles("public/demo/photo.jpg");
   await expect(p.locator(".file img")).toBeVisible();
@@ -29,11 +31,13 @@ test("journey, print, persistence, editing and deletion", async ({
   await p.reload();
   await p.getByText("Demo meal 42").click();
   await expect(p.locator(".file img")).toBeVisible();
+  await expect(p.locator("h1")).toContainText("編輯");
   await p.getByLabel("補充觀察").fill("Meal 43");
   await save(p);
   await p.goto("/medical/new");
   await p.getByLabel("醫療院所").fill("Demo Care");
   await p.getByLabel("就醫原因").fill("Visit 47");
+  await p.getByText(/補充詳細資訊/).click();
   await p.locator("fieldset input").first().check();
   await file(p).setInputFiles("public/demo/blood.pdf");
   await expect(p.locator(".file")).toBeVisible();
@@ -41,7 +45,11 @@ test("journey, print, persistence, editing and deletion", async ({
   await expect(
     p.locator(".row").filter({ hasText: "Demo Care" }).first(),
   ).toBeVisible();
-  await p.locator("nav .vet").click();
+  await p.locator("nav .medical").click();
+  await p.getByText(/建立就醫摘要/).click();
+  await p.getByLabel("摘要語言").selectOption("both");
+  await p.getByLabel(/列出原件/).check();
+  await p.locator("summary").click();
   await p.getByText("取消全選").click();
   await p
     .locator(".row")
@@ -53,10 +61,17 @@ test("journey, print, persistence, editing and deletion", async ({
     .filter({ hasText: "Demo Care" })
     .locator("input")
     .check();
+  await p.getByLabel("就醫原因").fill("Check appetite");
+  await p.getByText("產生摘要草稿").click();
+  await p.getByLabel(/飼主問題/).fill("Follow up?");
+  await p.getByLabel(/已核對/).check();
   for (const v of ["Meal 43", "Visit 47", "blood.pdf", "photo.jpg", "Vomiting"])
     await expect(p.locator("article")).toContainText(v);
   await expect(p.locator("article")).not.toContainText("示範藥物 A");
-  await expect(p.locator("article section")).toHaveCount(9);
+  await expect(p.locator("article")).not.toContainText(
+    /[0-9a-f]{8}-[0-9a-f]{4}-/,
+  );
+  await expect(p.locator("article")).toContainText("Follow up?");
   await p.emulateMedia({ media: "print" });
   await expect(p.locator("nav")).toBeHidden();
   await expect(p.locator("article")).toBeVisible();
@@ -74,7 +89,7 @@ test("journey, print, persistence, editing and deletion", async ({
 });
 test("unsupported files, limit and escaped HTML", async ({ page: p }) => {
   await start(p);
-  await p.goto("/records/new");
+  await p.goto("/records/new?cat=symptom");
   await file(p).setInputFiles({
     name: "demo.svg",
     mimeType: "image/svg+xml",
@@ -88,6 +103,8 @@ test("unsupported files, limit and escaped HTML", async ({ page: p }) => {
   });
   await expect(p.getByRole("alert")).toContainText("超過");
   const v = '<script id="unsafe">alert(1)</script>';
+  if (!(await p.getByLabel("補充觀察").isVisible()))
+    await p.getByText(/補充詳細資訊/).click();
   await p.getByLabel("補充觀察").fill(v);
   await save(p);
   await expect(p.getByText(v)).toBeVisible();
@@ -118,9 +135,12 @@ test("controlled offline reload, attachments, summary and local writes", async (
   await p.reload();
   await expect(p.getByText(/目前處於離線/)).toBeVisible();
   await p.locator("nav .timeline").click();
+  await p.getByText("完整時間軸").click();
   await p.getByText("嘔吐", { exact: true }).last().click();
   await expect(p.locator(".file img")).toBeVisible();
-  await p.goto("/records/new");
+  await p.goto("/records/new?cat=symptom");
+  if (!(await p.getByLabel("補充觀察").isVisible()))
+    await p.getByText(/補充詳細資訊/).click();
   await p.getByLabel("補充觀察").fill("Offline 77");
   await file(p).setInputFiles([
     "public/demo/clip.mp4",
@@ -136,13 +156,18 @@ test("controlled offline reload, attachments, summary and local writes", async (
   await save(p);
   await p.goto("/vet-visit");
   await p.reload();
+  await p.getByLabel(/列出原件/).check();
+  await p.getByLabel("摘要期間").selectOption("30");
+  await p.locator("summary").click();
+  await p.getByText("產生摘要草稿").click();
   await expect(p.locator("article")).toContainText("Offline 77");
   await expect(p.locator("article")).toContainText("Offline Clinic");
   await expect(p.locator(".file video")).toHaveCount(2);
   await p.locator(".row").getByText("Offline 77").click();
+  await expect(p.locator("h1")).toContainText("編輯");
   await p.getByLabel("補充觀察").fill("Offline 78");
-  await save(p);
-  await p.getByText("Offline 78").click();
+  await save(p, "就醫摘要");
+  await p.locator(".row").getByText("Offline 78").click();
   p.once("dialog", (d) => d.accept());
   await p.getByRole("button", { name: "刪除", exact: true }).click();
   await expect(p.locator("h1")).toHaveText("健康時間軸");
@@ -183,9 +208,11 @@ test("all other categories, backup and restore, reset demo", async ({
     "elimination",
     "other",
   ]) {
-    await p.goto("/records/new");
+    await p.goto("/records/new?cat=symptom");
     await p.getByLabel("紀錄類別").selectOption(cat);
     if (cat === "weight") await p.locator("input[type=number]").fill("3.88");
+    if (!(await p.getByLabel("補充觀察").isVisible()))
+      await p.getByText(/補充詳細資訊/).click();
     await p.getByLabel("補充觀察").fill("own-" + cat);
     await save(p);
   }
@@ -205,7 +232,7 @@ test("all other categories, backup and restore, reset demo", async ({
   await p.goto("/settings");
   await p.locator("input[type=file]").setInputFiles(path);
   await expect(p.locator(".hero")).toContainText("3.88");
-  await p.goto("/timeline");
+  await p.goto("/timeline?view=all");
   await p.getByRole("button", { name: "飲水", exact: true }).click();
   await expect(p.locator(".row")).toHaveCount(1);
   await expect(p.locator(".row")).toContainText("own-hydration");
@@ -220,6 +247,8 @@ test("quota error keeps form, retry works, no CSP violations", async ({
   });
   await start(p);
   await p.locator(".quick a").first().click();
+  if (!(await p.getByLabel("補充觀察").isVisible()))
+    await p.getByText(/補充詳細資訊/).click();
   await p.getByLabel("補充觀察").fill("Draft survives");
   await p.evaluate(() => {
     const proto = IDBObjectStore.prototype;
@@ -235,4 +264,201 @@ test("quota error keeps form, retry works, no CSP violations", async ({
   await save(p);
   await expect(p.getByText("Draft survives")).toBeVisible();
   expect(violations).toEqual([]);
+});
+
+test("calendar, episode links, summary and independent deletion", async ({
+  page: p,
+}) => {
+  await start(p);
+  await p.locator("nav .new").click();
+  await p.locator(".choices a").first().click();
+  await p.getByLabel("次數").fill("3");
+  await p.getByLabel("外觀").fill("白色泡沫");
+  await save(p);
+  await p.locator("nav .records").click();
+  await expect(p.locator(".calendar")).toBeVisible();
+  await expect(p.getByText(/白色泡沫/)).toBeVisible();
+  await p.locator("nav .timeline").click();
+  await p.getByText("建立健康事件").click();
+  await p.getByLabel("標題").fill("Course 17");
+  for (const k of ["symptom", "medical_visit", "medication"])
+    await p
+      .locator(".row")
+      .filter({ has: p.locator("i." + k) })
+      .first()
+      .locator("input")
+      .check();
+  await p.getByText("儲存", { exact: true }).click();
+  await p.getByText(/Course 17/).click();
+  await expect(p.locator(".track")).toHaveCount(3);
+  await p.getByText("編輯", { exact: true }).click();
+  await p.getByLabel("追蹤狀態").selectOption("improving");
+  await p.getByText("儲存", { exact: true }).click();
+  await expect(p.getByText(/改善中/)).toBeVisible();
+  await p
+    .locator(".track")
+    .filter({ hasText: "白色泡沫" })
+    .locator("a")
+    .click();
+  await p.getByLabel("次數").fill("4");
+  await save(p);
+  await expect(p.getByText(/Course 17/)).toBeVisible();
+  await expect(
+    p.locator(".track").filter({ hasText: "白色泡沫" }),
+  ).toContainText("次數 — 4");
+  await p.getByText("匯出此次病程摘要").click();
+  await p.getByText("產生摘要草稿").click();
+  await expect(p.locator("article")).toContainText("Course 17");
+  await p.locator(".back").last().click();
+  await expect(p.locator(".track")).toHaveCount(3);
+  p.once("dialog", (d) => d.accept());
+  await p.getByText("刪除健康事件").click();
+  await expect(p.getByText(/Course 17/)).toHaveCount(0);
+  await p.getByText("完整時間軸").click();
+  await expect(p.locator(".row i.symptom").first()).toBeVisible();
+});
+
+test("unassigned document, later visit link, language and empty period", async ({
+  page: p,
+}) => {
+  await start(p);
+  await p.locator("nav .medical").click();
+  await p.getByText("上傳醫療文件").click();
+  await file(p).setInputFiles("public/demo/blood.pdf");
+  await expect(p.locator(".file")).toBeVisible();
+  await p.getByLabel("補充觀察").fill("Independent report");
+  await save(p);
+  await p.locator("nav .medical").click();
+  await p.getByRole("button", { name: "醫療文件", exact: true }).click();
+  await p.getByText("Independent report").click();
+  await p.locator("fieldset input").first().check();
+  await save(p, "就醫紀錄");
+  await p.getByText("Independent report").click();
+  await expect(p.locator("fieldset input").first()).toBeChecked();
+  await p.goto("/vet-visit");
+  await p.getByLabel("摘要語言").selectOption("en");
+  await p.getByText("產生摘要草稿").click();
+  await expect(p.locator("article")).toContainText("Veterinary Visit Summary");
+  await p.getByLabel("摘要語言").selectOption("zh-TW");
+  await expect(p.locator("article")).toContainText("未經獸醫審核");
+  await p.getByLabel("開始日期").fill("1990-01-01");
+  await p.getByLabel("結束日期").fill("1990-01-02");
+  await expect(p.getByText("產生摘要草稿")).toBeDisabled();
+  await expect(p.locator("article")).toHaveCount(0);
+});
+
+test("long bilingual A4 and responsive navigation", async ({ page: p }) => {
+  await start(p);
+  for (const width of [360, 768, 1280]) {
+    await p.setViewportSize({ width, height: 850 });
+    for (const route of [
+      "/",
+      "/records",
+      "/medical",
+      "/timeline",
+      "/records/new",
+      "/vet-visit",
+    ]) {
+      await p.goto(route);
+      await expect(p.locator("h1")).toBeVisible();
+      expect(
+        await p.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth,
+        ),
+        route + " " + width,
+      ).toBeLessThanOrEqual(1);
+    }
+  }
+  await p.getByLabel("摘要類型").selectOption("comprehensive");
+  await p.getByLabel("摘要語言").selectOption("both");
+  await p.getByLabel("就醫原因").fill("追蹤資料LongText".repeat(250));
+  await p.getByText("產生摘要草稿").click();
+  await p.getByLabel(/已核對/).check();
+  await p.emulateMedia({ media: "print" });
+  await expect(p.locator("article h2")).toContainText("就醫健康摘要");
+  await expect(p.locator("article h2 [lang=en]")).toHaveText(
+    "Veterinary Visit Summary",
+  );
+  await expect(p.locator(".back").first()).toBeHidden();
+  await expect(p.locator("article .record").first().locator("p")).toHaveCount(
+    2,
+  );
+  await expect(p.locator("article")).not.toContainText(/00000000-0000-4000/);
+  const pdf = await p.pdf({ preferCSSPageSize: true });
+  expect(
+    pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length,
+  ).toBeGreaterThan(1);
+});
+
+test("demo episodes, return from edit and retain calendar selection", async ({
+  page: p,
+}) => {
+  await start(p);
+  await p.locator("nav .timeline").click();
+  await p.getByText(/嘔吐與食慾變化追蹤/).click();
+  await expect(p.locator(".track")).toHaveCount(11);
+  await p.locator(".track a").first().click();
+  await p.getByText("返回上一頁").click();
+  await expect(p.locator(".track")).toHaveCount(11);
+  await p.getByText("刪除健康事件").waitFor();
+  p.once("dialog", (d) => d.accept());
+  await p.getByText("刪除健康事件").click();
+  await expect(p).toHaveURL(/\/timeline$/);
+  await expect(p.getByText(/嘔吐與食慾變化追蹤/)).toHaveCount(0);
+  await p.reload();
+  await expect(p.getByText(/體重與進食追蹤/)).toBeVisible();
+  await expect(p.getByText(/嘔吐與食慾變化追蹤/)).toHaveCount(0);
+  await p.goto("/records/new?cat=symptom");
+  await p.getByLabel("發生時間").fill("2025-05-04T12:00");
+  await p.getByLabel("外觀").fill("Test day");
+  await save(p);
+  await p.goto("/records/new?cat=symptom");
+  await p.getByLabel("外觀").fill("Journal test");
+  await save(p);
+  await p.locator("nav .records").click();
+  await p.getByLabel("紀錄類別").selectOption("symptom");
+  await p
+    .locator(".calendar-layout .panel")
+    .filter({ hasText: "Journal test" })
+    .locator("a")
+    .first()
+    .click();
+  await p.getByLabel("外觀").fill("Returned");
+  await save(p, "健康日誌");
+  await expect(p.getByLabel("紀錄類別")).toHaveValue("symptom");
+  await expect(p.getByText(/Returned/)).toBeVisible();
+});
+
+test("episode return before preview and after direct reload, paired bilingual layout", async ({
+  page: p,
+}) => {
+  await start(p);
+  await p.locator("nav .timeline").click();
+  await p.getByText(/嘔吐與食慾變化追蹤/).click();
+  await expect(p.locator(".track")).toHaveCount(11);
+  await expect(p).toHaveURL(/timeline\?ep=/);
+  const source = p.url();
+  await p.getByText("匯出此次病程摘要").click();
+  await p.getByText("返回病程詳情").click();
+  await expect(p).toHaveURL(source);
+  await p.getByText("匯出此次病程摘要").click();
+  await expect(p).toHaveURL(/vet-visit\?ep=/);
+  await p.reload();
+  await p.getByLabel("摘要語言").selectOption("both");
+  await p.getByLabel("就醫原因").fill("Original / 原文");
+  await p.getByText("產生摘要草稿").click();
+  await expect(p.locator("article").getByText("Original / 原文")).toHaveCount(
+    1,
+  );
+  const pair = p.locator("article .record").first();
+  await expect(pair.locator("p[lang=en]")).toBeVisible();
+  expect(await pair.evaluate((e) => getComputedStyle(e).display)).toBe(
+    p.viewportSize()!.width < 701 ? "block" : "grid",
+  );
+  expect(
+    await p.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+  ).toBeLessThanOrEqual(1);
+  await p.locator(".back").last().click();
+  await expect(p).toHaveURL(source);
+  await expect(p.locator(".track")).toHaveCount(11);
 });

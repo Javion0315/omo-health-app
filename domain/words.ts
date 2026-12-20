@@ -1,9 +1,44 @@
-import { options, wall, type EventRow, type FileRow, type Pet } from "./model";
+import { type EventRow } from "./model";
 const words: Record<string, string> = {
+  cat: "貓|Cat",
+  ongoing: "追蹤中|Ongoing",
+  improving: "改善中|Improving",
+  closed: "已結束|Closed",
+  course: "療程識別名稱（每次療程請用不同名稱）|Unique course name",
+  frequency: "頻率|Frequency",
+  period: "療程期間|Treatment period",
+  medicationStatus: "給藥狀態|Administration status",
+  observedSymptoms: "飼主觀察症狀|Caregiver observations",
+  diagnosisStatus: "診斷狀態（飼主轉述）|Reported diagnostic status",
+  confirmedDiagnosis: "飼主轉述獸醫確診|Vet-confirmed diagnosis as reported",
+  suspectedDiagnosis: "疑似診斷（未確認）|Suspected diagnosis (unconfirmed)",
+  laboratoryResults:
+    "檢驗結果（含日期、單位與參考範圍）|Lab results (date, units and reference range)",
+  imagingResults: "影像結果|Imaging results",
+  vaccination: "疫苗|Vaccination",
+  document: "醫療文件|Documents",
+  episodes: "健康事件|Health episodes",
+  full: "完整時間軸|Complete timeline",
+  createSummary: "建立就醫摘要|Create veterinary summary",
+  details: "補充詳細資訊|Additional details",
+  discard: "放棄未儲存的變更？|Discard unsaved changes?",
+  loading: "處理中…|Working…",
+  reportTitle: "就醫健康摘要|Veterinary Visit Summary",
+  quick: "快速問診摘要|Quick summary",
+  comprehensive: "完整摘要|Comprehensive summary",
+  episode: "病程摘要|Episode summary",
+  recent: "近期病程|Recent clinical history",
+  followup: "飼主問題與追蹤|Owner questions and follow-up",
+  periodLabel: "摘要期間|Summary period",
+  review:
+    "本摘要依飼主紀錄及所選醫療資料整理，未經獸醫審核。診斷、檢查及用藥資訊應以獸醫與原始醫療文件為準。|Based on caregiver records and selected medical data, without veterinary review. Confirm diagnoses, tests and medications with the veterinarian and original documents.",
+  detailsLabel: "給藥資訊與反應|Administration and response",
+  insufficient: "資料不足|Insufficient data",
+  age: "年齡|Age",
   copied: "已複製|Copied",
   home: "健康總覽|Overview",
-  records: "健康日誌|Health log",
-  medical: "就醫紀錄|Vet visits",
+  records: "健康日誌|Journal",
+  medical: "就醫紀錄|Medical",
   timeline: "健康時間軸|Timeline",
   vet: "就醫摘要|Vet summary",
   settings: "檔案與設定|Profile & settings",
@@ -141,7 +176,7 @@ const words: Record<string, string> = {
     "飼主紀錄，未經獸醫師驗證。自由文字保留原文，未經翻譯。|Caregiver report, not verified by a veterinarian. Free text is untranslated.",
   unknown: "未記錄|Not recorded",
   privacy:
-    "本版本為產品展示用途。資料儲存於目前使用的瀏覽器，尚未提供正式醫療資料加密、帳號授權及跨裝置同步。請勿輸入真實個人敏感資訊或醫療文件。|Demo only. Records stay in this browser without application encryption, account access control or device sync. Do not enter sensitive information or real medical documents.",
+    "清除瀏覽器資料可能遺失紀錄。本版本為產品展示用途。資料儲存於目前使用的瀏覽器，尚未提供正式醫療資料加密、帳號授權及跨裝置同步。請勿輸入真實個人敏感資訊或醫療文件。|Clearing browser data may erase records. Demo only. Records stay in this browser without application encryption, account access control or device sync. Do not enter sensitive information or real medical documents.",
   safety:
     "本產品僅供健康觀察、紀錄整理及就醫溝通使用，不提供醫療診斷、處方或治療建議，亦不能取代獸醫師。若貓咪出現緊急症狀，應優先尋求獸醫協助，不應為了使用本產品而延誤就醫。|For observation and communication only. No diagnosis, prescriptions or treatment advice. This does not replace a veterinarian. In an emergency, seek veterinary care without delay.",
 };
@@ -176,117 +211,4 @@ export function title(e: EventRow, l: Lang) {
     default:
       return t(e.category);
   }
-}
-export function report(p: Pet, rows: EventRow[], files: FileRow[], l: Lang) {
-  const t = (k: string) => label(k, l);
-  function lines(obj: Record<string, unknown>) {
-    return Object.entries(obj)
-      .filter(([, v]) => v !== undefined && String(v))
-      .map(
-        ([k, v]) =>
-          t(k) +
-          " — " +
-          (Object.hasOwn(options, k)
-            ? t(String(v))
-            : k === "cost" && typeof v === "number" && obj.currency
-              ? new Intl.NumberFormat(l === "en" ? "en" : "zh-TW", {
-                  style: "currency",
-                  currency: String(obj.currency),
-                  maximumFractionDigits: 12,
-                }).format(v)
-              : typeof v === "number"
-                ? new Intl.NumberFormat(l === "en" ? "en" : "zh-TW", {
-                    maximumFractionDigits: 12,
-                  }).format(v)
-                : String(v)),
-      )
-      .join("\n");
-  }
-  const { name, breed, sex, birthDate, neuteredStatus, medicalHistory } = p;
-  const ref = (e: EventRow) =>
-    "[" +
-    (rows.indexOf(e) + 1) +
-    "] " +
-    wall(e.occurredAt, e.timezone).replace("T", " ") +
-    " " +
-    e.timezone;
-  const events = (key: string, types: string[]) => [
-    t(key),
-    rows
-      .filter((e) => types.includes(e.category))
-      .map(
-        (e) =>
-          ref(e) +
-          " · " +
-          t(e.category) +
-          "\n" +
-          lines({
-            ...e.details,
-            ...("relatedEventIds" in e.details
-              ? {
-                  relatedEventIds: e.details.relatedEventIds
-                    ?.filter((id) => rows.some((r) => r.id === id))
-                    .map(
-                      (id) =>
-                        "[" + (rows.findIndex((r) => r.id === id) + 1) + "]",
-                    ),
-                }
-              : {}),
-            notes: e.notes,
-          }),
-      )
-      .join("\n\n") || "—",
-  ];
-  return [
-    [
-      t("profile"),
-      lines({ name, breed, sex, birthDate, neuteredStatus, medicalHistory }),
-    ],
-    [t("allergies"), p.allergies || t("unknown")],
-    [
-      t("concerns"),
-      rows
-        .filter((e) =>
-          ["symptom", "medical_visit", "other", "behavior"].includes(
-            e.category,
-          ),
-        )
-        .map(
-          (e) =>
-            title(e, l) +
-            (e.category === "medical_visit" ? " · " + e.details.reason : ""),
-        )
-        .join(" / ") || "—",
-    ],
-    events("symptoms", ["symptom"]),
-    events("visits", ["medical_visit"]),
-    events("meds", ["medication"]),
-    events("measure", [
-      "weight",
-      "feeding",
-      "hydration",
-      "elimination",
-      "behavior",
-      "other",
-    ]),
-    [
-      t("docs"),
-      rows
-        .flatMap((e) =>
-          files
-            .filter((f) => f.eventId === e.id)
-            .map(
-              (f) =>
-                "[" +
-                (rows.indexOf(e) + 1) +
-                "] " +
-                t(f.documentType) +
-                " · " +
-                f.filename,
-            ),
-        )
-        .join("\n") || "—",
-    ],
-    [t("sources"), rows.map((e) => ref(e) + " · " + e.id).join("\n")],
-  ];
 }

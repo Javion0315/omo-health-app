@@ -67,8 +67,8 @@ export const settings = z.strictObject({
   locale: z.enum(["zh-TW", "en"]),
   displayTimezone: zone,
   demoMode: z.boolean(),
-  schemaVersion: z.literal(1),
-  preferences: z.strictObject({}),
+  schemaVersion: z.literal(2),
+  preferences: z.strictObject({ demoEpisodesSeeded: z.boolean().optional() }),
 });
 export const cats = [
   "symptom",
@@ -157,6 +157,10 @@ const shapes = {
   },
   medication: {
     drug: txt,
+    course: txt,
+    frequency: txt,
+    period: txt,
+    medicationStatus: txt,
     dose: num,
     doseUnit: opt("doseUnit"),
     route: opt("route"),
@@ -174,6 +178,13 @@ const shapes = {
     reason: note.trim().min(1),
     veterinaryAssessment: long,
     examinations: long,
+    observedSymptoms: long,
+    diagnosisStatus: txt,
+    confirmedDiagnosis: long,
+    suspectedDiagnosis: long,
+    laboratoryResults: long,
+    imagingResults: long,
+    vaccination: long,
     treatments: long,
     prescriptions: long,
     cost: num,
@@ -182,7 +193,7 @@ const shapes = {
     careInstructions: long,
     relatedEventIds: links,
   },
-  other: {},
+  other: { relatedEventIds: links },
 };
 export function fields(c: Cat, s?: string) {
   return Object.keys(shapes[c]).filter(
@@ -304,3 +315,24 @@ export function filterRows(
     })
     .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));
 }
+
+export const episodeSchema = z
+  .strictObject({
+    id,
+    petId: id,
+    title: required,
+    description: note,
+    startDate: z.iso.date(),
+    endDate: day,
+    status: z.enum(["ongoing", "improving", "closed"]),
+    relatedEventIds: z.array(id).max(10000),
+    ownerNotes: note,
+    createdAt: iso,
+    updatedAt: iso,
+  })
+  .refine((e) => !e.endDate || e.endDate >= e.startDate);
+export type Episode = z.infer<typeof episodeSchema>;
+export const sourceDay = (e: EventRow) =>
+  wall(e.occurredAt, e.timezone).slice(0, 10);
+export const today = () =>
+  wall(now(), Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 10);

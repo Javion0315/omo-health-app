@@ -122,8 +122,12 @@ function reset() {
         </label>
       </div>
       <div class="actions">
-        <button class="primary" :disabled="s.busy">{{ t("save") }}</button
-        ><button v-if="fresh" type="button" @click="s.creating = false">
+        <button class="primary" :disabled="s.busy">
+          {{ t("save") }}</button><button
+          v-if="fresh"
+          type="button"
+          @click="s.creating = false"
+        >
           {{ t("cancel") }}</button
         ><NuxtLink v-else to="/">{{ t("cancel") }}</NuxtLink>
       </div>
@@ -146,8 +150,10 @@ function reset() {
       </p>
       <div class="actions">
         <button v-if="!persisted" class="outline" @click="persist">
-          {{ tr("要求持久儲存", "Request persistence") }}</button
-        ><span v-else>{{ tr("已獲持久儲存權限", "Persistence granted") }}</span>
+          {{ tr("要求持久儲存", "Request persistence") }}</button><span
+          v-else
+          >{{ tr("已獲持久儲存權限", "Persistence granted") }}</span
+        >
         <button class="outline" @click="download">
           {{
             tr("完整備份（JSON 含附件）", "Full JSON backup with files")
@@ -162,8 +168,8 @@ function reset() {
             s.pet?.isDemo
               ? tr("使用個人檔案", "Personal profile")
               : tr("展示模式", "Try demo")
-          }}</button
-        ><button @click="reset">{{ tr("重設展示資料", "Reset demo") }}</button
+          }}</button><button @click="reset">
+          {{ tr("重設展示資料", "Reset demo") }}</button
         ><button class="danger" @click="clearAll">
           {{ tr("清除所有資料", "Erase all data") }}
         </button>

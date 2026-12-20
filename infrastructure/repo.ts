@@ -1,6 +1,8 @@
+import { seedEpisodes } from "./demo";
 import Dexie from "dexie";
 import { z } from "zod";
 import {
+  episodeSchema,
   petSchema,
   eventSchema,
   attachment,
@@ -15,12 +17,14 @@ import {
 } from "../domain/model";
 export const schema = z.strictObject({
   settings,
+  episodes: z.array(episodeSchema).max(1000),
   pets: z.array(petSchema).max(2),
   events: z.array(eventSchema).max(10000),
   files: z.array(attachment).max(1000),
 });
 export type Data = z.infer<typeof schema>;
 export const initial = (): Data => ({
+  episodes: [],
   pets: [],
   events: [],
   files: [],
@@ -28,19 +32,48 @@ export const initial = (): Data => ({
     locale: "zh-TW",
     displayTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     demoMode: false,
-    schemaVersion: 1,
+    schemaVersion: 2,
     preferences: {},
   },
 });
-export function validate(data: Data) {
+export function migrate(raw: unknown) {
+  if (
+    raw &&
+    typeof raw === "object" &&
+    "settings" in raw &&
+    raw.settings &&
+    typeof raw.settings === "object" &&
+    "schemaVersion" in raw.settings &&
+    raw.settings.schemaVersion === 1 &&
+    !("episodes" in raw)
+  )
+    return {
+      ...raw,
+      settings: { ...raw.settings, schemaVersion: 2 },
+      episodes: [],
+    };
+  return raw;
+}
+export function validate(data: unknown) {
   const d = schema.parse(data);
-  const ids = [...d.pets, ...d.events, ...d.files].map((v) => v.id);
+  const ids = [...d.episodes, ...d.pets, ...d.events, ...d.files].map(
+    (v) => v.id,
+  );
   if (
     new Set(ids).size !== ids.length ||
     new Set(d.pets.map((p) => p.isDemo)).size !== d.pets.length
   )
     throw Error("invalid");
   const map = new Map(d.events.map((e) => [e.id, e]));
+  for (const ep of d.episodes) {
+    const refs = ep.relatedEventIds;
+    if (
+      !d.pets.some((p) => p.id === ep.petId) ||
+      new Set(refs).size !== refs.length ||
+      refs.some((id) => map.get(id)?.petId !== ep.petId)
+    )
+      throw Error("invalid");
+  }
   for (const e of d.events) {
     if (!d.pets.some((p) => e.petId === p.id && e.isDemo === p.isDemo))
       throw Error("invalid");
@@ -50,7 +83,7 @@ export function validate(data: Data) {
         !target ||
         target.petId !== e.petId ||
         target.category !==
-          (e.category === "medication" ? "medical_visit" : "symptom")
+          (e.category !== "medical_visit" ? "medical_visit" : "symptom")
       )
         throw Error("invalid");
     }
@@ -67,6 +100,8 @@ export function validate(data: Data) {
   return d;
 }
 export function remove(d: Data, id: string) {
+  for (const ep of d.episodes)
+    ep.relatedEventIds = ep.relatedEventIds.filter((k) => k !== id);
   d.events = d.events.filter((e) => e.id !== id);
   d.files = d.files.filter((f) => f.eventId !== id);
   for (const e of d.events)
@@ -75,7 +110,7 @@ export function remove(d: Data, id: string) {
 }
 export interface Repository {
   read(): Promise<Data>;
-  save(e: EventRow, files: FileRow[]): Promise<void>;
+  save(e: EventRow, files: FileRow[], episode?: string): Promise<void>;
   profile(p: Pet): Promise<void>;
   delete(id: string): Promise<void>;
   replace(d: Data): Promise<void>;
@@ -85,12 +120,17 @@ db.version(1).stores({ state: "key" });
 const table = db.table<{ key: string; rev: string; data: Data }, string>(
   "state",
 );
+function loadSnapshot(raw: unknown) {
+  const data = validate(migrate(raw));
+  seedEpisodes(data);
+  return data;
+}
 export class Local implements Repository {
   private rev = "";
   async read() {
     const row = await table.get("local");
     this.rev = row?.rev || "";
-    return row?.data || initial();
+    return row ? loadSnapshot(row.data) : initial();
   }
   async replace(raw: Data) {
     const data = validate(raw);
@@ -105,12 +145,20 @@ export class Local implements Repository {
   }
   async change(fn: (d: Data) => void) {
     const row = await table.get("local");
-    const d = row?.data || initial();
+    const d = row ? loadSnapshot(row.data) : initial();
     fn(d);
     await this.replace(d);
   }
-  async save(e: EventRow, files: FileRow[]) {
+  async save(e: EventRow, files: FileRow[], episode?: string) {
     await this.change((d) => {
+      if (episode) {
+        const ep = d.episodes.find(
+          (a) => a.id === episode && a.petId === e.petId,
+        );
+        if (!ep) throw Error("invalid");
+        if (!ep.relatedEventIds.includes(e.id)) ep.relatedEventIds.push(e.id);
+        ep.updatedAt = e.updatedAt;
+      }
       d.events = [...d.events.filter((x) => x.id !== e.id), e];
       d.files = [...d.files.filter((f) => f.eventId !== e.id), ...files];
     });
@@ -149,7 +197,7 @@ export async function restore(file: Blob) {
         .array(attachment.extend({ blob: z.string().max(67 * MB) }))
         .max(1000),
     })
-    .parse(JSON.parse(await file.text()));
+    .parse(migrate(JSON.parse(await file.text())));
   const files = raw.files.map((f) => ({
     ...f,
     blob: new Blob([Uint8Array.from(atob(f.blob), (c) => c.charCodeAt(0))], {

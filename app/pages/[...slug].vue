@@ -16,6 +16,7 @@ import {
   Cat,
 } from "@lucide/vue";
 import { useHealth, repo } from "../store";
+definePageMeta({ key: "health-shell" });
 const s = useHealth(),
   { tr, t } = s,
   route = useRoute(),
@@ -54,11 +55,12 @@ watch(
   },
   { immediate: true },
 );
-watch(path, () => {
+watch(path, (_, previous) => {
   s.error = "";
   nextTick(() => {
-    window.scrollTo(0, 0);
-    document.querySelector<HTMLElement>("main")?.focus();
+    if (!/^\/(records|medical)\/[a-f0-9-]{36}$/i.test(previous))
+      window.scrollTo(0, 0);
+    document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
   });
 });
 function toggle() {
@@ -91,10 +93,21 @@ function update() {
           v-for="[url, k, icon] in nav"
           :key="k"
           :to="url"
-          :class="[k, { active: path === url || path.startsWith(url + '/') }]"
+          :class="[
+            k,
+            {
+              active:
+                (path === url || path.startsWith(url + '/')) &&
+                path !== '/records/new',
+            },
+          ]"
           ><component :is="icon" />{{ t(k) }}</NuxtLink
         >
-        <NuxtLink class="primary new" to="/records/new" :aria-label="t('add')"
+        <NuxtLink
+          :class="{ active: path === '/records/new' }"
+          class="primary new"
+          to="/records/new"
+          :aria-label="t('add')"
           ><Plus /><span>{{ t("add") }}</span></NuxtLink
         >
       </nav>
@@ -150,7 +163,7 @@ function update() {
         <Check />{{ t(s.notice) }}
       </div>
       <div v-if="!s.ready" class="p-8">
-        {{ s.error ? "OMO HEALTH" : "Loading…" }}
+        {{ s.error ? "OMO HEALTH" : t("loading") }}
       </div>
       <ProfilePanel v-else-if="s.creating" fresh />
       <template v-else-if="!s.pet">
@@ -191,15 +204,21 @@ function update() {
           </div>
           <small v-if="s.pet.isDemo" class="badge">DEMO / SYNTHETIC DATA</small>
         </div>
-        <HomePanel v-if="path === '/'" />
-        <ProfilePanel v-else-if="part === 'settings'" />
-        <EventEditor
-          v-else-if="id && ['medical', 'records'].includes(part)"
-          :key="route.fullPath"
-          :id="id"
-          :medical="part === 'medical'"
-        />
-        <JournalPanel v-else :key="path" :part="part" />
+
+        <ProfilePanel v-if="part === 'settings'" /><template v-else>
+          <EventEditor
+            v-if="id && ['medical', 'records'].includes(part)"
+            :key="route.fullPath"
+            :id="id"
+            :medical="part === 'medical'" />
+          <KeepAlive :max="1"
+            ><HomePanel v-if="path === '/'" /><SummaryPanel
+              v-else-if="part === 'vet-visit'"
+              :key="route.fullPath" /><JournalPanel
+              v-else-if="!id"
+              :key="route.fullPath"
+              :part="part" /></KeepAlive
+        ></template>
       </template>
       <footer>
         <ShieldCheck />

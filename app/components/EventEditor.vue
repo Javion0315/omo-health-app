@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Upload, Camera, Trash2, ArrowLeft } from "@lucide/vue";
-import { useHealth, repo } from "../store";
+import { icons, useHealth, repo } from "../store";
 import {
   options,
   fields,
@@ -27,10 +27,16 @@ const rowId = old?.id || uid(),
         ? "medical_visit"
         : cats.find((k) => k === query.cat) || "symptom"),
   );
-const timezone = ref(old?.timezone || s.data.settings.displayTimezone),
+const timezone = ref(
+    old?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+  ),
   local = ref(wall(old?.occurredAt || now(), timezone.value)),
   notes = ref(old?.notes || "");
 const defaults: Record<string, Record<string, string>> = {
+  elimination:
+    query.kind === "urine" || query.kind === "stool"
+      ? { kind: query.kind }
+      : {},
   weight: { unit: "kg" },
   symptom: { symptomType: "vomit" },
   hydration: { waterUnit: "ml" },
@@ -60,6 +66,12 @@ const numeric = [
   "cost",
 ];
 const large = [
+  "laboratoryResults",
+  "imagingResults",
+  "observedSymptoms",
+  "confirmedDiagnosis",
+  "suspectedDiagnosis",
+  "vaccination",
   "reason",
   "observed",
   "suspected",
@@ -76,12 +88,25 @@ const relations = computed(() =>
   s.rows.filter(
     (e) =>
       e.category ===
-      (category.value === "medication" ? "medical_visit" : "symptom"),
+      (category.value !== "medical_visit" ? "medical_visit" : "symptom"),
   ),
 );
 const required = (k: string) =>
   ["clinicName", "reason", "weightValue", "unit", "symptomType"].includes(k);
+const router = useRouter();
 const back = props.medical ? "/medical" : "/records";
+function returnToSource() {
+  const previous = window.history.state?.back;
+  if (
+    old &&
+    typeof previous === "string" &&
+    /^(?:\/|\/(?:records|medical|timeline|vet-visit)\/?)(?:[?#].*)?$/.test(
+      previous,
+    )
+  ) {
+    router.back();
+  } else router.replace(back);
+}
 async function attach(list: FileList | null) {
   if (!list || loading.value) return;
   const input = Array.from(list);
@@ -123,7 +148,9 @@ function pick(event: Event) {
   attach(el.files);
   el.value = "";
 }
-function save() {
+async function save() {
+  if (s.busy || loading.value) return;
+  const origin = router.currentRoute.value.fullPath;
   try {
     const occurredAt =
       old &&
@@ -137,7 +164,9 @@ function save() {
         .map((k) => [k, d.value[k]]),
     );
     if (
-      !Object.keys(details).length &&
+      !Object.keys(details).some(
+        (k) => !["foodUnit", "waterUnit", "relatedEventIds"].includes(k),
+      ) &&
       !notes.value.trim() &&
       !files.value.length
     )
@@ -154,35 +183,132 @@ function save() {
       isDemo: s.pet!.isDemo,
       petId: s.pet!.id,
     });
-    s.run(() => repo.save(e, files.value), "/timeline", "saved");
+    if (query.doc && !files.value.length) throw Error();
+    const ep = !old && typeof query.ep === "string" ? query.ep : undefined;
+    await s.run(
+      async () => {
+        await repo.save(e, files.value, ep);
+        dirty.value = false;
+      },
+      old ? undefined : ep ? "/timeline?ep=" + ep : "/timeline?view=all",
+      "saved",
+    );
+    if (old && !s.error && router.currentRoute.value.fullPath === origin)
+      returnToSource();
   } catch {
     s.error = "invalid";
   }
 }
 function erase() {
   if (confirm(t("sure")))
-    s.run(() => repo.delete(rowId), "/timeline", "deleted");
+    s.run(
+      async () => {
+        await repo.delete(rowId);
+        dirty.value = false;
+      },
+      "/timeline?view=all",
+      "deleted",
+    );
 }
+
+const expanded = ref(!!old || !!query.doc),
+  dirty = ref(false);
+watch(
+  [local, timezone, notes, drafts, files, category],
+  () => (dirty.value = true),
+  { deep: true },
+);
+const guard = () => !dirty.value || confirm(t("discard"));
+onBeforeRouteUpdate(guard);
+onBeforeRouteLeave(guard);
+function unload(e: BeforeUnloadEvent) {
+  if (dirty.value) e.preventDefault();
+}
+onMounted(() => window.addEventListener("beforeunload", unload));
+onUnmounted(() => window.removeEventListener("beforeunload", unload));
+const menu = !old && !props.medical && !query.cat && props.id === "new";
+const choices = [
+  "symptom",
+  "feeding",
+  "hydration",
+  "weight",
+  "stool",
+  "urine",
+  "medication",
+  "behavior",
+  "medical_visit",
+  "document",
+  "other",
+];
+function target(k: string) {
+  const cat =
+    k === "urine" || k === "stool"
+      ? "elimination"
+      : k === "document"
+        ? "other"
+        : k;
+  return {
+    path: k === "medical_visit" ? "/medical/new" : "/records/new",
+    query: {
+      cat,
+      kind: cat === "elimination" ? k : undefined,
+      doc: k === "document" ? "1" : undefined,
+      ep: query.ep,
+    },
+  };
+}
+const extra = (k: string) =>
+  ![
+    "symptomType",
+    "appearance",
+    "count",
+    "amount",
+    "foodUnit",
+    "waterUnit",
+    "weightValue",
+    "unit",
+    "kind",
+    "appetite",
+    "activity",
+    "drug",
+    "dose",
+    "doseUnit",
+    "clinicName",
+    "reason",
+    "foodName",
+  ].includes(k);
 </script>
 <template>
   <section class="narrow">
-    <NuxtLink class="textlink" :to="back"
-      ><ArrowLeft />{{ t(medical ? "medical" : "records") }}</NuxtLink
-    >
+    <button type="button" class="textlink" @click="returnToSource">
+      <ArrowLeft />{{
+        old ? tr("返回上一頁", "Back") : t(medical ? "medical" : "records")
+      }}
+    </button>
     <h1 class="my-5">
       {{
         old
           ? t("edit") + " · " + s.title(old)
           : medical
             ? tr("新增就醫紀錄", "Add vet visit")
-            : t("add")
+            : query.doc
+              ? t("document")
+              : t("add")
       }}
     </h1>
-    <p v-if="!old && id !== 'new'">{{ t("empty") }}</p>
+    <div v-if="menu" class="choices">
+      <NuxtLink v-for="k in choices" :key="k" :to="target(k)"
+        ><i :class="target(k).query.cat"
+          ><component :is="icons[target(k).query.cat as Cat]" /></i
+        >{{ t(k) }}</NuxtLink
+      >
+    </div>
+    <p v-else-if="!old && id !== 'new'">{{ t("empty") }}</p>
     <form v-else class="panel" @submit.prevent="save">
       <p v-if="medical" class="mb-5">{{ t("source") }}</p>
+      <p>{{ tr("* 必填，其餘選填", "* Required, other fields optional") }}</p>
       <div class="gridform">
-        <label v-if="!medical" class="wide"
+        <label v-if="!medical && !query.doc" class="wide"
           >{{ t("category")
           }}<select v-model="category" :disabled="!!old">
             <option
@@ -200,7 +326,14 @@ function erase() {
             type="datetime-local"
             required
         /></label>
-        <label
+        <button
+          type="button"
+          class="outline wide order-1"
+          :aria-expanded="expanded"
+          @click="expanded = !expanded"
+        >
+          {{ expanded ? "−" : "+" }} {{ t("details") }}</button
+        ><label v-show="expanded" class="order-2"
           >{{ t("timezone")
           }}<input
             v-model="timezone"
@@ -214,7 +347,11 @@ function erase() {
           </datalist></label
         >
         <template v-for="k in keys" :key="category + k">
-          <fieldset v-if="k === 'relatedEventIds'" class="wide">
+          <fieldset
+            v-show="expanded"
+            class="wide order-2"
+            v-if="k === 'relatedEventIds'"
+          >
             <legend>
               {{ t(k) }} · {{ t(medical ? "symptom" : "medical") }}
             </legend>
@@ -232,7 +369,10 @@ function erase() {
               />{{ s.date(e) }} · {{ s.title(e) }}</label
             ><small v-if="!relations.length">{{ t("empty") }}</small>
           </fieldset>
-          <label v-else :class="{ wide: large.includes(k) }"
+          <label
+            v-else
+            v-show="expanded || !extra(k)"
+            :class="{ 'order-2': extra(k), wide: large.includes(k) }"
             >{{ t(k) }} {{ required(k) ? "*" : "" }}
             <select v-if="opts(k)" v-model="d[k]" :required="required(k)">
               <option v-if="!required(k)" :value="undefined">
@@ -242,6 +382,26 @@ function erase() {
                 {{ t(o) }}
               </option>
             </select>
+            <template
+              v-else-if="k === 'appearance' && d.symptomType === 'vomit'"
+              ><input v-model="d[k]" maxlength="160" list="looks" /><datalist
+                id="looks"
+              >
+                <option
+                  v-for="v in [
+                    tr('未消化食物', 'Undigested food'),
+                    tr('透明液體', 'Clear liquid'),
+                    tr('白色泡沫', 'White foam'),
+                    tr('黃色液體', 'Yellow liquid'),
+                    tr('毛球', 'Hairball'),
+                    t('other'),
+                  ]"
+                  :key="v"
+                >
+                  {{ v }}
+                </option>
+              </datalist></template
+            >
             <textarea
               v-else-if="large.includes(k)"
               v-model="d[k]"
@@ -252,6 +412,7 @@ function erase() {
               v-else-if="numeric.includes(k)"
               v-model.number="d[k]"
               type="number"
+              :inputmode="k === 'count' ? 'numeric' : 'decimal'"
               min="0"
               :step="k === 'count' ? 1 : 'any'"
               :required="required(k)"
@@ -264,7 +425,7 @@ function erase() {
               :required="required(k)"
             /> </label
         ></template>
-        <label class="wide"
+        <label v-show="expanded || category === 'other'" class="wide order-2"
           >{{ t("notes") }}<textarea v-model="notes" maxlength="3000" />
         </label>
       </div>
@@ -311,8 +472,12 @@ function erase() {
       />
       <div class="actions">
         <button class="primary" :disabled="s.busy || loading">
-          {{ t("save") }}</button
-        ><NuxtLink class="outline" :to="back">{{ t("cancel") }}</NuxtLink
+          {{ t(s.busy || loading ? "loading" : "save") }}</button><button
+          type="button"
+          class="outline"
+          @click="returnToSource"
+        >
+          {{ t("cancel") }}</button
         ><button v-if="old" type="button" class="danger" @click="erase">
           <Trash2 />{{ t("delete") }}
         </button>
