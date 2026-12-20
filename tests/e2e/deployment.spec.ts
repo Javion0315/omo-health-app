@@ -65,3 +65,27 @@ test("deep links and public assets keep their content types", async ({
     expect(response.headers()["content-type"]).not.toContain("text/html");
   }
 });
+
+// Workbox uses an MD5 content revision; compare it with the final served bytes.
+test("precache revisions match final CSP-protected HTML", async ({
+  request,
+}) => {
+  const { createHash } = await import("node:crypto");
+  const sw = await (await request.get("/sw.js")).text();
+  const entries = new Map(
+    [
+      ...sw.matchAll(
+        /\burl:\s*["'`]([^"'`]+)["'`],\s*revision:\s*["'`]([^"'`]+)["'`]/g,
+      ),
+    ].map((match) => [match[1], match[2]]),
+  );
+  for (const route of ["/", "200", "404"]) {
+    const response = await request.get(route === "/" ? "/" : "/" + route);
+    expect(response.status()).toBe(200);
+    const bytes = await response.body();
+    expect(bytes.toString()).toContain('http-equiv="Content-Security-Policy"');
+    expect(entries.get(route), route).toBe(
+      createHash("md5").update(bytes).digest("hex"),
+    );
+  }
+});

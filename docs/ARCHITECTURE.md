@@ -16,4 +16,4 @@ Nuxt 4 靜態 SPA 使用 app/pages/[...slug].vue 作為共用導覽與路由分�
 
 ## 建置
 
-pnpm build 先 nuxt generate 再由 headers.mjs 依每份 HTML 的 inline scripts 產生 SHA-256 CSP 允許清單，部署端不得再改寫這些腳本。Vercel 明列核心子路由重寫，其他靜態資源保留原路徑。開發與預覽資料因 origin 不同而分開。
+pnpm build 使用固定 static preset 與 .output/public。headers.mjs 的 CSP 函式在 Nitro prerender:generate 階段注入 inline script SHA-256 允許清單，早於 HTML 寫出及 Workbox revision 計算；generate 後的 CLI 只驗證必要入口與最終 CSP，不再改寫 HTML。部署端不得改寫這些腳本。Vercel 明列核心子路由及 /200、/404 重寫，其他靜態資源保留原路徑。開發與預覽資料因 origin 不同而分開。

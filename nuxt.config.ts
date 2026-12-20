@@ -1,7 +1,47 @@
 import tailwind from "@tailwindcss/vite";
+import { resolve } from "node:path";
+import { injectCsp, projectRoot, publicDir } from "./headers.mjs";
 export default defineNuxtConfig({
   compatibilityDate: "2026-01-01",
   ssr: false,
+  nitro: {
+    preset: "static",
+    output: { dir: resolve(projectRoot, ".output"), publicDir },
+    hooks: {
+      "prerender:generate"(route) {
+        if (
+          !route.error &&
+          !route.skip &&
+          route.fileName?.endsWith(".html") &&
+          typeof route.contents === "string"
+        ) {
+          route.contents = injectCsp(route.contents);
+        }
+      },
+    },
+  },
+  hooks: {
+    "nitro:init"(nitro) {
+      if (!nitro.options.dev) {
+        console.log(
+          "[static-build] preset=" +
+            nitro.options.preset +
+            "; publicDir=" +
+            nitro.options.output.publicDir +
+            "; cwd=" +
+            process.cwd(),
+        );
+        if (
+          nitro.options.preset !== "static" ||
+          resolve(nitro.options.output.publicDir) !== publicDir
+        ) {
+          throw new Error(
+            "OMO HEALTH requires the static preset and .output/public. Remove conflicting Nitro overrides.",
+          );
+        }
+      }
+    },
+  },
   devtools: { enabled: false },
   telemetry: false,
   modules: ["@pinia/nuxt", "@nuxtjs/i18n", "@vite-pwa/nuxt"],

@@ -1,25 +1,93 @@
-import fs from "node:fs";
+﻿import fs from "node:fs";
 import { createHash } from "node:crypto";
-for (const name of ["index", "200", "404"]) {
-  const path = ".output/public/" + name + ".html";
-  const html = fs.readFileSync(path, "utf8");
-  const hashes = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)]
-    .filter((m) => m[1])
-    .map(
-      (m) =>
-        "'sha256-" + createHash("sha256").update(m[1]).digest("base64") + "'",
-    );
-  const policy =
+import { dirname, resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const scriptPath = fileURLToPath(import.meta.url);
+export const projectRoot = dirname(scriptPath);
+export const publicDir = resolve(projectRoot, ".output/public");
+const cspMeta =
+  /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/g;
+
+/** @param {string} html */
+export function contentSecurityPolicy(html) {
+  const hashes = [
+    ...new Set(
+      [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+        .filter((match) => match[1])
+        .map(
+          (match) =>
+            "'sha256-" +
+            createHash("sha256").update(match[1]).digest("base64") +
+            "'",
+        ),
+    ),
+  ];
+  return (
     "default-src 'self'; script-src 'self' " +
     hashes.join(" ") +
-    "; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; worker-src 'self'";
-  fs.writeFileSync(
-    path,
-    html.replace(
-      "<head>",
-      '<head><meta http-equiv="Content-Security-Policy" content="' +
-        policy +
-        '">',
-    ),
+    "; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; worker-src 'self'"
+  );
+}
+
+/** Inject before Nitro writes HTML and Workbox computes revisions. @param {string} html */
+export function injectCsp(html) {
+  if (!/<head\b[^>]*>/i.test(html))
+    throw new Error("[CSP] Generated HTML has no head element.");
+  const clean = html.replace(cspMeta, "");
+  return clean.replace(
+    /<head\b[^>]*>/i,
+    (head) =>
+      head +
+      '<meta http-equiv="Content-Security-Policy" content="' +
+      contentSecurityPolicy(clean) +
+      '">',
+  );
+}
+
+/** Validate only: never rewrite HTML after Workbox generation. @param {string} [directory] */
+export function verifyOutput(directory = publicDir) {
+  const index = join(directory, "index.html");
+  if (!fs.statSync(index, { throwIfNoEntry: false })?.isFile()) {
+    const alternatives = [
+      ".vercel/output/static/index.html",
+      "dist/index.html",
+    ].filter((name) => fs.existsSync(resolve(projectRoot, name)));
+    throw new Error(
+      "[CSP] Required index.html is missing: " +
+        index +
+        ". Expected Nitro preset=static and output.publicDir=" +
+        publicDir +
+        ". cwd=" +
+        process.cwd() +
+        ". Other generated entries: " +
+        (alternatives.join(", ") || "none") +
+        ". Run nuxt generate successfully before validation; check preset/output overrides.",
+    );
+  }
+  const checked = [];
+  for (const name of ["index.html", "200.html", "404.html"]) {
+    const path = join(directory, name);
+    if (name !== "index.html" && !fs.existsSync(path)) continue;
+    const html = fs.readFileSync(path, "utf8");
+    const policies = [...html.matchAll(cspMeta)];
+    if (
+      policies.length !== 1 ||
+      policies[0][1] !== contentSecurityPolicy(html)
+    ) {
+      throw new Error(
+        "[CSP] Missing or stale inline-script policy in " +
+          path +
+          ". Check the prerender:generate hook.",
+      );
+    }
+    checked.push(name);
+  }
+  return checked;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
+  console.log(
+    "[CSP] Verified " + verifyOutput().join(", ") + " in " + publicDir,
   );
 }

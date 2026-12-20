@@ -20,7 +20,12 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
-      - run: pnpm build
+      - name: Build static SPA in Vercel production environment
+        run: pnpm build
+        env:
+          VERCEL: "1"
+          VERCEL_ENV: production
+          CI: "true"
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
       - run: pnpm audit
