@@ -1,0 +1,24 @@
+{
+  "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+  "intents": [
+    "vomit",
+    "diarrhea",
+    "cough",
+    "sneeze",
+    "feeding",
+    "hydration",
+    "weight",
+    "urine",
+    "stool",
+    "behavior",
+    "unknown"
+  ],
+  "samples": [
+    "吃完沒多久，早餐就被牠整個吐回來了。",
+    "砂盆裡的便便完全不成形，像水一樣。",
+    "晚餐剩下半碗，平常都會吃光。",
+    "She brought her whole breakfast back up.",
+    "Her stool was runny and watery.",
+    "She left half her dinner in the bowl."
+  ]
+}

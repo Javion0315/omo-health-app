@@ -6,6 +6,7 @@ const config = JSON.parse(
   fs.readFileSync(new URL("./vercel.json", import.meta.url), "utf8"),
 );
 const types = {
+  ".bin": "application/octet-stream",
   ".js": "text/javascript",
   ".css": "text/css",
   ".html": "text/html",
@@ -20,7 +21,27 @@ const types = {
   ".json": "application/json",
 };
 http
-  .createServer((req, res) => {
+  .createServer(async (req, res) => {
+    if (req.url.split("?")[0] === "/api/demo") {
+      const { default: api } = await import("./api/demo.ts");
+      if (
+        req.headers["transfer-encoding"] ||
+        Number(req.headers["content-length"] || 0) !== 0
+      ) {
+        res.writeHead(400, { "Cache-Control": "no-store" }).end();
+        return;
+      }
+      const reply = await api.fetch(
+        new Request("http://localhost" + req.url, {
+          method: req.method,
+          headers: req.headers,
+        }),
+      );
+      res
+        .writeHead(reply.status, Object.fromEntries(reply.headers))
+        .end(await reply.text());
+      return;
+    }
     let pathname;
     try {
       pathname = decodeURIComponent(

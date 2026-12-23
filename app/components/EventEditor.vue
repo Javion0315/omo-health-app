@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { suggest } from "../../domain/suggest";
 import { Upload, Camera, Trash2, ArrowLeft } from "@lucide/vue";
 import { icons, useHealth, repo } from "../store";
 import {
@@ -227,6 +228,18 @@ function unload(e: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener("beforeunload", unload));
 onUnmounted(() => window.removeEventListener("beforeunload", unload));
 const menu = !old && !props.medical && !query.cat && props.id === "new";
+const composing = ref(false);
+function review(result?: ReturnType<typeof suggest>) {
+  category.value = result?.category ?? "other";
+  drafts[category.value] = {
+    ...defaults[category.value],
+    ...result?.details,
+  };
+  expanded.value = true;
+  composing.value = true;
+  nextTick(() => categoryInput.value?.focus());
+}
+const categoryInput = ref<HTMLSelectElement>();
 const choices = [
   "symptom",
   "feeding",
@@ -296,7 +309,8 @@ const extra = (k: string) =>
               : t("add")
       }}
     </h1>
-    <div v-if="menu" class="choices">
+    <QuickNote v-if="menu && !composing" v-model="notes" @review="review" />
+    <div v-if="menu && !composing" class="choices">
       <NuxtLink v-for="k in choices" :key="k" :to="target(k)"
         ><i :class="target(k).query.cat"
           ><component :is="icons[target(k).query.cat as Cat]" /></i
@@ -310,7 +324,7 @@ const extra = (k: string) =>
       <div class="gridform">
         <label v-if="!medical && !query.doc" class="wide"
           >{{ t("category")
-          }}<select v-model="category" :disabled="!!old">
+          }}<select ref="categoryInput" v-model="category" :disabled="!!old">
             <option
               v-for="k in cats.filter((k) => k !== 'medical_visit')"
               :key="k"

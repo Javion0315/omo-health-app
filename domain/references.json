@@ -1,0 +1,31 @@
+{
+  "vomit": [
+    "把剛吃下去的東西全吐回來了",
+    "牠嘔吐了兩次",
+    "The cat brought up its breakfast again"
+  ],
+  "diarrhea": [
+    "便便稀得像水一樣",
+    "拉肚子了",
+    "The cat had loose watery stools"
+  ],
+  "cough": ["一直在咳嗽", "The cat keeps coughing"],
+  "sneeze": ["連續打了幾個噴嚏", "The cat sneezed several times"],
+  "feeding": [
+    "晚餐只吃了一半",
+    "牠把碗裡的罐頭吃光了",
+    "She finished her meal"
+  ],
+  "hydration": ["今天一直去水碗喝水", "The cat drank a lot of water"],
+  "weight": ["站上體重計量了四公斤", "The cat weighs four kilograms"],
+  "urine": ["貓砂裡有兩團尿塊", "牠去小便了", "She peed in the litter box"],
+  "stool": ["今天排便一次", "The cat pooped"],
+  "behavior": ["牠今天都在睡覺", "今天精神很差", "She was less active today"],
+  "unknown": [
+    "今天天氣很好",
+    "昨天去了公園",
+    "帶牠去看獸醫",
+    "I bought a new cat toy",
+    "Good morning"
+  ]
+}

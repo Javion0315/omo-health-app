@@ -462,3 +462,93 @@ test("episode return before preview and after direct reload, paired bilingual la
   await expect(p).toHaveURL(source);
   await expect(p.locator(".track")).toHaveCount(11);
 });
+test("local quick note requires review and preserves the source", async ({
+  page: p,
+}) => {
+  await start(p);
+  await p.locator("nav .new").click();
+  const note = p.getByLabel("一句話記錄");
+  await note.fill("沒有嘔吐");
+  await expect(p.getByText("套用並核對")).toHaveCount(0);
+  await note.fill("早餐後嘔吐兩次");
+  await expect(p.getByText("建議分類 · 嘔吐")).toBeVisible();
+  await p.getByText("套用並核對").click();
+  await expect(p.getByLabel("補充觀察")).toHaveValue("早餐後嘔吐兩次");
+  await expect(p.locator("form select").first()).toHaveValue("symptom");
+  await expect(p.locator("form input[type=number]").first()).toHaveValue("");
+  expect(p.url()).not.toContain("%E5");
+  await save(p);
+  await p.reload();
+  await expect(
+    p.locator(".row").filter({ hasText: "早餐後嘔吐兩次" }),
+  ).toHaveCount(1);
+});
+
+test("demo sends only fixed IDs and falls back on quota exhaustion", async ({
+  page: p,
+}) => {
+  await start(p);
+  const urls: string[] = [];
+  await p.route("**/api/demo**", async (route) => {
+    const req = route.request();
+    urls.push(req.url());
+    expect(req.postData()).toBeNull();
+    await route.fulfill(
+      urls.length === 1
+        ? { json: { model: "gemini-3.1-flash-lite", intent: "vomit" } }
+        : { status: 503, json: {} },
+    );
+  });
+  await p.locator("nav .new").click();
+  await p.getByText("試用 Gemini 內建範例").click();
+  await p.getByText("用 Gemini 分析範例").click();
+  await expect(p.getByText("gemini-3.1-flash-lite")).toBeVisible();
+  await p.getByLabel("一句話記錄").fill("私人筆記");
+  await expect(p.getByText("gemini-3.1-flash-lite")).toHaveCount(0);
+  await p.getByLabel("一句話記錄").clear();
+  await p.getByText("用 Gemini 分析範例").click();
+  await expect(p.getByText(/Gemini 暫時無法使用/)).toBeVisible();
+  expect(urls).toEqual(
+    Array(2).fill("http://127.0.0.1:4173/api/demo?sample=0"),
+  );
+});
+test("private note uses real MiniLM and survives offline reload without cloud", async ({
+  page: p,
+  context,
+}) => {
+  test.setTimeout(150000);
+  const outbound: string[] = [];
+  p.on("request", (r) => {
+    if (r.url().includes("/api/") || r.url().startsWith("https:"))
+      outbound.push(r.url());
+  });
+  await p.goto("/");
+  await p.getByText("建立貓咪檔案").click();
+  await p.getByLabel("名字").fill("Nova");
+  await p.getByText("儲存", { exact: true }).click();
+  await p.locator("nav .new").click();
+  await expect(p.getByText("試用 Gemini 內建範例")).toHaveCount(0);
+  await p.getByText(/下載到此裝置/).click();
+  await expect(p.getByText("已啟用，可離線使用")).toBeVisible({
+    timeout: 90000,
+  });
+  await p.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.setOffline(true);
+  await p.reload();
+  await expect(p.getByText("已啟用，可離線使用")).toBeVisible({
+    timeout: 30000,
+  });
+  await p.getByLabel("一句話記錄").fill("牠把剛吃下去的食物全吐回來了");
+  await expect(p.getByText("MiniLM", { exact: true })).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(p.getByText("建議分類 · 嘔吐")).toBeVisible();
+  await p.getByLabel("一句話記錄").fill("牠一下就把晚餐掃光了");
+  await expect(p.getByText("建議分類 · 飲食")).toBeVisible({ timeout: 10000 });
+  await expect(p.getByText("MiniLM", { exact: true })).toBeVisible();
+  await p.getByLabel("一句話記錄").fill("今天沒有嘔吐");
+  await expect(p.getByText("套用並核對")).toHaveCount(0);
+  await p.getByText("移除本機模型").click();
+  await expect(p.getByText(/下載到此裝置/)).toBeVisible();
+  expect(outbound).toEqual([]);
+});

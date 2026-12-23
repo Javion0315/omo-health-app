@@ -8,11 +8,15 @@
 
 ![展示資料的桌機首頁](docs/desktop.png)
 
-[初次使用](docs/welcome.png) · [手機畫面](docs/mobile.png) · [提案與市場研究](docs/PRODUCT_PROPOSAL.md)
+[初次使用](docs/welcome.png) · [手機畫面](docs/mobile.png)
 
 ## 展示病程與返回操作
 
 展示模式的時間軸提供嘔吐與食慾、體重與進食、排尿與排便三組合成病程。編輯既有紀錄後，儲存或取消會回到原本的站內頁面。若直接開啟編輯網址而沒有來源頁，會返回日誌或就醫清單。
+
+## 一句話記錄
+
+中央新增入口可輸入觀察，核對分類後再儲存。自行輸入的文字只在本機處理。選擇下載 MiniLM（約 150 MB）後可離線辨識不同說法。展示模式可另外試用 Gemini，限內建合成範例。詳見 [操作、隱私與伺服器設定](docs/QUICK_NOTE.md)。
 
 ## 先試一次
 
@@ -28,7 +32,7 @@
 
 ## 在本機執行
 
-Node.js 24.24.0、pnpm 11.25.0。先解壓縮，在含 package.json 的目錄操作。無須 .env、API 金鑰或資料庫伺服器。
+Node.js 24.24.0、pnpm 11.25.0。先解壓縮，在含 package.json 的目錄操作。首次開發或建置需連線下載固定版本的公開模型。基本功能無須金鑰或資料庫伺服器。
 
 ```sh
 npm install --global pnpm@11.25.0
@@ -64,4 +68,4 @@ pnpm audit
 
 Nuxt 4 SPA、Vue 3、TypeScript strict、Pinia、Tailwind、Lucide、Nuxt i18n、Dexie / IndexedDB、Zod、@internationalized/date、Vite PWA / Workbox、Vitest、Playwright。英文 Lora 與 Inter 本機打包，授權見 public。中文依裝置字體。銀虎斑品牌圖為本次 AI 生成的示意插畫，非真實病患照片。短片為靜態示意圖編碼的播放測試檔。
 
-單一個人檔案，預設頭像固定。無自動翻譯、分析、帳號、雲端或同步。摘要僅含附件索引。瀏覽器支援度會影響相機、MOV、剪貼簿、列印、離線與安裝。未儲存的表單在主動離頁時會失去。大型備份可能受記憶體限制。請參閱 [需求](docs/PRD.md)、[架構](docs/ARCHITECTURE.md)、[安全](docs/SECURITY.md)、[AI 協作](docs/AI_COLLABORATION.md) 及 [後續規劃](docs/ROADMAP.md)。
+單一個人檔案，預設頭像固定。無自動翻譯、醫療判讀、帳號或雲端同步。摘要僅含附件索引。瀏覽器支援度會影響相機、MOV、剪貼簿、列印、離線與安裝。未儲存的表單在主動離頁時會失去。大型備份可能受記憶體限制。請參閱 [需求](docs/PRD.md)、[架構](docs/ARCHITECTURE.md)、[安全](docs/SECURITY.md)、[AI 協作](docs/AI_COLLABORATION.md) 及 [後續規劃](docs/ROADMAP.md)。

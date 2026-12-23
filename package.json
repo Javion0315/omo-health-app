@@ -8,10 +8,11 @@
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "nuxt dev",
-    "build": "nuxt generate && node headers.mjs",
-    "preview": "node serve.mjs",
-    "lint": "eslint app domain infrastructure tests",
+    "dev": "node prepare-model.mjs && nuxt dev",
+    "model": "node prepare-model.mjs",
+    "build": "node prepare-model.mjs && nuxt generate && node headers.mjs",
+    "preview": "node --env-file-if-exists=.env.local serve.mjs",
+    "lint": "eslint api app domain infrastructure tests",
     "typecheck": "nuxt typecheck",
     "test": "vitest run tests/unit",
     "e2e": "playwright test"
@@ -19,6 +20,7 @@
   "dependencies": {
     "@fontsource/inter": "^5.3.2",
     "@fontsource/lora": "^5.3.1",
+    "@huggingface/tokenizers": "0.3.0",
     "@internationalized/date": "^3.12.4",
     "@lucide/vue": "^1.94.0",
     "@nuxtjs/i18n": "^10.8.0",
@@ -26,6 +28,7 @@
     "@vite-pwa/nuxt": "^2.0.5",
     "dexie": "^4.4.7",
     "nuxt": "^4.7.1",
+    "onnxruntime-web": "1.31.1",
     "pinia": "^4.1.1",
     "vue": "^3.5.48",
     "zod": "^4.6.7"

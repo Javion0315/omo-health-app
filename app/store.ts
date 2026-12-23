@@ -1,3 +1,5 @@
+import demoData from "../domain/demo.json";
+import type { Intent } from "../domain/suggest";
 import { defineStore } from "pinia";
 import { initial, Local } from "../infrastructure/repo";
 import { demo } from "../infrastructure/demo";
@@ -103,6 +105,29 @@ export const useHealth = defineStore("health", () => {
   const episodes = computed(() =>
     data.value.episodes.filter((e) => e.petId === pet.value?.id),
   );
+  async function demoIntent(index: number, signal: AbortSignal) {
+    if (
+      !pet.value?.isDemo ||
+      !Number.isInteger(index) ||
+      !demoData.samples[index] ||
+      !navigator.onLine
+    )
+      return;
+    const response = await fetch("/api/demo?sample=" + index, {
+      method: "POST",
+      headers: { "x-omo-demo": "1" },
+      redirect: "error",
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
+    });
+    if (!response.ok) return;
+    const { model, intent } = await response.json();
+    if (!demoData.models.includes(model) || !demoData.intents.includes(intent))
+      return;
+    return { model: String(model), intent: intent as Intent | "unknown" };
+  }
   function saveEpisode(ep: Episode, erase = false) {
     if (ep.petId !== pet.value?.id) return;
     return run(
@@ -117,6 +142,7 @@ export const useHealth = defineStore("health", () => {
   }
   return {
     episodes,
+    demoIntent,
     saveEpisode,
     data,
     ready,

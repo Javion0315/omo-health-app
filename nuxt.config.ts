@@ -46,7 +46,7 @@ export default defineNuxtConfig({
   telemetry: false,
   modules: ["@pinia/nuxt", "@nuxtjs/i18n", "@vite-pwa/nuxt"],
   css: ["~/assets/main.css"],
-  vite: { plugins: [tailwind()] },
+  vite: { worker: { format: "es" }, plugins: [tailwind()] },
   typescript: { strict: true },
   experimental: { appManifest: false },
   i18n: {

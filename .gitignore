@@ -11,3 +11,7 @@ test-results/
 playwright-report/
 omo-health.json
 /docs/DEMO_SCRIPT.md
+
+.local-model/
+public/semantic/
+node-compile-cache/
