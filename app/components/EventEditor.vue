@@ -53,6 +53,18 @@ const drafts = reactive<Partial<Record<Cat, Values>>>({
 const d = computed(
   () => drafts[category.value] ?? (drafts[category.value] = {}),
 );
+const vomit = computed(
+  () => category.value === "symptom" && d.value.symptomType === "vomit",
+);
+function appendAppearance(value: string) {
+  const before = String(d.value.appearance || "");
+  const next = [before, value].filter(Boolean).join(" · ");
+  if (next.length > 160) {
+    s.error = "invalid";
+    return;
+  }
+  d.value.appearance = next;
+}
 const files = ref<FileRow[]>(structuredClone(s.files(rowId))),
   loading = ref(false);
 const keys = computed(() =>
@@ -319,6 +331,7 @@ const extra = (k: string) =>
     </div>
     <p v-else-if="!old && id !== 'new'">{{ t("empty") }}</p>
     <form v-else class="panel" @submit.prevent="save">
+      <VomitWarning v-if="vomit" />
       <p v-if="medical" class="mb-5">{{ t("source") }}</p>
       <p>{{ tr("* 必填，其餘選填", "* Required, other fields optional") }}</p>
       <div class="gridform">
@@ -449,6 +462,14 @@ const extra = (k: string) =>
         }}
         · {{ files.length }} / 10
       </h3>
+      <p v-if="vomit">
+        {{
+          tr(
+            "選取照片或影片後會自動在裝置上分析，首次需下載約 104 MB 的模型與執行檔。原件不會上傳。",
+            "Photos and videos are analyzed automatically on this device. The first download is about 104 MB. Originals stay local.",
+          )
+        }}
+      </p>
       <div
         class="drop"
         @dragover.prevent
@@ -481,6 +502,10 @@ const extra = (k: string) =>
         :key="f.id"
         :file="f"
         editable
+        :vomit="vomit"
+        :appearance="String(d.appearance || '')"
+        @record="appendAppearance"
+        @food="appendAppearance(tr('可見食物顆粒', 'Visible food pieces'))"
         @remove="files.splice(i, 1)"
         @classify="f.documentType = $event as FileRow['documentType']"
       />

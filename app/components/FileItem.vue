@@ -2,8 +2,19 @@
 import { Download, Trash2, FileText } from "@lucide/vue";
 import { options, type FileRow } from "../../domain/model";
 import { useHealth } from "../store";
-const props = defineProps<{ file: FileRow; editable?: boolean }>();
-defineEmits<{ remove: []; classify: [value: string] }>();
+const props = defineProps<{
+  file: FileRow;
+  editable?: boolean;
+  vomit?: boolean;
+  appearance?: string;
+}>();
+defineEmits<{
+  record: [text: string];
+  food: [];
+  remove: [];
+  classify: [value: string];
+}>();
+const media = ref<HTMLImageElement | HTMLVideoElement>();
 const s = useHealth(),
   url = URL.createObjectURL(props.file.blob),
   failed = ref(false);
@@ -13,16 +24,18 @@ onUnmounted(() => URL.revokeObjectURL(url));
   <div class="file">
     <img
       v-if="file.mimeType.startsWith('image')"
+      ref="media"
       :src="url"
       :alt="file.filename"
       @error="failed = true"
     />
     <video
       v-else-if="file.mimeType.startsWith('video')"
+      ref="media"
       :src="url"
       controls
       playsinline
-      preload="metadata"
+      :preload="vomit ? 'auto' : 'metadata'"
       @error="failed = true"
     />
     <FileText v-else />
@@ -53,5 +66,12 @@ onUnmounted(() => URL.revokeObjectURL(url));
     >
       <Trash2 />
     </button>
+    <VomitVisual
+      v-if="vomit && media && !failed"
+      :media="media"
+      :appearance="appearance || ''"
+      @record="$emit('record', $event)"
+      @food="$emit('food')"
+    />
   </div>
 </template>

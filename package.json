@@ -8,9 +8,9 @@
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "node prepare-model.mjs && nuxt dev",
-    "model": "node prepare-model.mjs",
-    "build": "node prepare-model.mjs && nuxt generate && node headers.mjs",
+    "dev": "node prepare-model.mjs && node prepare-vision.mjs && nuxt dev",
+    "model": "node prepare-model.mjs && node prepare-vision.mjs",
+    "build": "node prepare-model.mjs && node prepare-vision.mjs && nuxt generate && node headers.mjs",
     "preview": "node --env-file-if-exists=.env.local serve.mjs",
     "lint": "eslint api app domain infrastructure tests",
     "typecheck": "nuxt typecheck",

@@ -27,3 +27,10 @@
 ## 一句話記錄
 
 提供本機字詞辨識與自選下載的離線語意模型。只有展示空間可明確要求 Gemini 處理固定合成範例。使用者輸入保留在本機，套用建議後仍需核對並手動儲存。雲端失效時回到本機，不確定時可改用原有表單。詳見 [操作與驗收](QUICK_NOTE.md)。
+
+## 貓咪嘔吐影像觀察
+
+- 選擇貓咪嘔吐症狀就顯示急診警訊。警訊與像素分析獨立，不能從未見紅色推論沒有出血，不能以可見食物排除急症。
+- 選取影像並解碼後立即執行[本機 CLIP 外觀比對](VISUAL.md)，無須手動指定類別。支援照片與影片的單格，可另行查看局部像素。將長邊縮至最多 540 像素，九宮格取所選格中央的正方形。光線、背景、飼料、拍攝角度、影片壓縮與選取位置都會影響結果。門檻是畫面描述用的經驗值，沒有醫學敏感度或特異性資料。
+- 紅色或較暗區域只提示飼主核對，不辨認血、異物、病因或消化程度。自動分類只描述外觀，不診斷、分級或給予用藥建議。影像無法使用時保留手動輸入。可明確選擇將帶有未確認標記的 AI 描述追加至外觀原文，與手動觀察區分，維持 160 字限制。原附件與時間沿用既有驗證及儲存流程。
+- 參考 [VCA 動物醫院的貓咪嘔吐與逆流說明](https://vcahospitals.com/know-your-pet/vomiting-in-cats)、[Garden State Veterinary Specialists 急診警訊](https://www.gsvs.org/eatontown-nj/blog/cat-vomiting-emergency-care/) 與 [Cornell 貓科健康中心](https://www.vet.cornell.edu/departments-centers-and-institutes/cornell-feline-health-center/health-information/feline-health-topics/vomiting)。產品尚未經獸醫臨床驗證。

@@ -1,0 +1,30 @@
+{
+  "food": [
+    "a close-up photo of a pile of partially chewed cat food with undigested pieces of kibble on the floor",
+    "a photo of visible chunks of wet cat food in vomit",
+    "a photo of brown dry pet food pellets"
+  ],
+  "red": [
+    "a photo of bright red streaks of blood in a puddle of liquid",
+    "a photo of dark red blood stains on the floor"
+  ],
+  "grounds": [
+    "a close-up photo of wet dark granular material resembling coffee grounds"
+  ],
+  "foam": ["a photo of white frothy foam and bubbles on the floor"],
+  "yellow": ["a photo of a yellow puddle of liquid on the floor"],
+  "hair": ["a photo of a wet matted hairball coughed up by a cat"],
+  "other": [
+    "a photo of a cat",
+    "a cat sitting on a rug",
+    "a photo of a person",
+    "an empty floor",
+    "an unrelated object or background",
+    "a blurry photo",
+    "a solid color or a geometric pattern",
+    "a photo of a bowl",
+    "a photo of cat poop in litter",
+    "a photo of clear water",
+    "a photo of an ordinary room"
+  ]
+}

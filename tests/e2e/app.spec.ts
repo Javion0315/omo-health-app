@@ -552,3 +552,135 @@ test("private note uses real MiniLM and survives offline reload without cloud", 
   await expect(p.getByText(/下載到此裝置/)).toBeVisible();
   expect(outbound).toEqual([]);
 });
+
+test("vomiting photo and paused video stay local, with owner confirmation", async ({
+  page: p,
+}) => {
+  await start(p);
+  await p.locator(".quick a").first().click();
+  test.setTimeout(120000);
+  await expect(p.getByText(/有任一警訊/)).toBeVisible();
+  const calls: string[] = [];
+  p.on("request", (r) => {
+    if (r.url().includes("/api/") || r.url().startsWith("https:"))
+      calls.push(r.url());
+  });
+  const png = await p.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 180;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#f7eed0";
+    ctx.fillRect(0, 0, 180, 180);
+    ctx.fillStyle = "#ba2525";
+    ctx.fillRect(0, 0, 60, 60);
+    return canvas.toDataURL().split(",")[1]!;
+  });
+  await file(p).setInputFiles({
+    name: "synthetic.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  await p
+    .locator(".file img")
+    .evaluate((img: HTMLImageElement) => img.decode());
+  await expect(p.locator(".ai-observation .urgent")).toBeVisible();
+  await expect(p.locator(".prediction")).toBeVisible({ timeout: 60000 });
+  await p.getByText("查看嘔吐物外觀").click();
+  await p.getByRole("button", { name: "區域 1", exact: true }).click();
+  await expect(p.getByText(/局部偏紅/)).toBeVisible();
+  const appearance = p.locator('input[list="looks"]');
+  await expect(appearance).toHaveValue("");
+  await appearance.fill("原始觀察");
+  await p.getByText(/還看得出飼料/).click();
+  await p.getByText("我看到食物顆粒，加入外觀").click();
+  await expect(appearance).toHaveValue("原始觀察 · 可見食物顆粒");
+  await file(p).setInputFiles("public/demo/clip.mp4");
+  const clip = p.locator(".file video");
+  await clip.evaluate(async (v: HTMLVideoElement) => {
+    v.muted = true;
+    await v.play();
+    v.pause();
+  });
+  await p.getByText("暫停並查看這一格").click();
+  await expect(p.locator(".inspection:visible")).toHaveCount(2);
+  await expect(p.locator(".prediction")).toHaveCount(2, { timeout: 30000 });
+  expect(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  ).toBeTruthy();
+  await save(p);
+  await p.locator(".row").first().click();
+  await expect(appearance).toHaveValue("原始觀察 · 可見食物顆粒");
+  expect(calls).toEqual([]);
+});
+test("automatic CLIP inference for synthetic food and red samples offline", async ({
+  page: p,
+  context,
+}) => {
+  test.setTimeout(120000);
+  await start(p);
+  await p.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await p.locator(".quick a").first().click();
+  async function attach(mode: number) {
+    const png = await p.evaluate((mode) => {
+      let seed = 45;
+      const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const pellets = Array.from({ length: 70 }, () => {
+        const angle = random() * 6.28,
+          r = Math.sqrt(random()) * 78;
+        return [
+          110 + Math.cos(angle) * r,
+          110 + Math.sin(angle) * r * 0.76,
+          6 + random() * 7,
+        ] as const;
+      });
+      const data = new Uint8ClampedArray(224 * 224 * 4);
+      for (let y = 0; y < 224; y++)
+        for (let x = 0; x < 224; x++) {
+          let rgb = [232, 228, 220];
+          for (const [cx, cy, size] of pellets) {
+            const u = (x - cx) / size,
+              v = (y - cy) / size;
+            const radius = Math.hypot(u, v * 1.3);
+            if (radius > 1.15) continue;
+            const k =
+              1 - 0.15 * (u + v) - 0.27 * radius + 0.36 * (random() - 0.5);
+            const base =
+              mode === 0
+                ? [159, 90, 40]
+                : mode === 1
+                  ? [170, 125, 79]
+                  : [134, 29, 22];
+            rgb = radius > 1 ? [83, 46, 29] : base.map((c) => c * k);
+          }
+          data.set([...rgb, 255], (y * 224 + x) * 4);
+        }
+
+      const c = document.createElement("canvas");
+      c.width = c.height = 224;
+      c.getContext("2d")!.putImageData(new ImageData(data, 224, 224), 0, 0);
+      return c.toDataURL().split(",")[1]!;
+    }, mode);
+    await file(p).setInputFiles({
+      name: "sample-" + mode + ".png",
+      mimeType: "image/png",
+      buffer: Buffer.from(png, "base64"),
+    });
+  }
+  await attach(0);
+  await expect(p.locator(".prediction")).toContainText("食物塊", {
+    timeout: 60000,
+  });
+  const appearance = p.locator('input[list="looks"]');
+  await expect(appearance).toHaveValue("");
+  await p.getByText("將未確認的 AI 描述加入外觀").click();
+  await expect(appearance).toHaveValue(/AI 外觀推測（未確認）/);
+  await save(p);
+  await context.setOffline(true);
+  await p.goto("/records/new?cat=symptom");
+  await attach(2);
+  await expect(p.locator(".prediction")).toContainText("血色", {
+    timeout: 30000,
+  });
+  await expect(p.locator(".urgent")).toContainText("急診");
+  await expect(appearance).toHaveValue("");
+});
