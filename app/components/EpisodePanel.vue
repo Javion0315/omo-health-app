@@ -37,8 +37,8 @@ async function save(a: Episode, erase = false) {
     (erase &&
       !confirm(
         tr(
-          "只刪除病程，保留所有原始紀錄？",
-          "Delete episode and keep all records?",
+          "拆開後保留原始紀錄，並暫停這些紀錄的自動分組。確定繼續？",
+          "Keep the original records and pause automatic grouping for them?",
         ),
       ))
   )
@@ -52,10 +52,21 @@ async function save(a: Episode, erase = false) {
     if (erase) await navigateTo("/timeline");
   }
 }
+const index = computed(() => new Map(s.rows.map((e, i) => [e.id, { e, i }])));
 function related(a: Episode) {
-  const ids = new Set(a.relatedEventIds);
-  return s.rows.filter((e) => ids.has(e.id));
+  return a.relatedEventIds
+    .map((id) => index.value.get(id)!)
+    .filter(Boolean)
+    .sort((a, b) => a.i - b.i)
+    .map((x) => x.e);
 }
+const options = computed(() => {
+  const selected = new Set(draft.value?.relatedEventIds);
+  return [
+    ...s.rows.filter((e) => selected.has(e.id)),
+    ...s.rows.filter((e) => !selected.has(e.id)),
+  ];
+});
 function follow(a: Episode) {
   return related(a)
     .flatMap((e) =>
@@ -80,7 +91,39 @@ function follow(a: Episode) {
         {{ tr("建立健康事件", "New episode") }}
       </button>
     </div>
+    <template v-if="!compact && !route.query.ep && !draft">
+      <p class="my-4">
+        {{
+          tr(
+            "本機會自動整理已連結的紀錄，以及 72 小時內症狀相符的觀察與就醫紀錄。關聯僅供核對，原始紀錄都在完整時間軸。",
+            "On this device, linked records and matching observations or visits within 72 hours are grouped for review. All originals remain on the full timeline.",
+          )
+        }}
+      </p>
+      <button
+        v-if="s.separate.length"
+        class="outline"
+        :disabled="s.busy"
+        @click="s.resetGrouping"
+      >
+        {{
+          tr(
+            "恢復所有已拆開紀錄的自動分組",
+            "Resume grouping for all separated records",
+          )
+        }}
+        ({{ s.separate.length }})
+      </button>
+    </template>
     <form v-if="draft" class="panel mt-3" @submit.prevent="save(draft)">
+      <p v-if="s.automatic.has(draft.id)">
+        {{
+          tr(
+            "儲存後這組將改由你管理。取消勾選的紀錄會暫停自動分組。",
+            "Saving makes this a manual episode. Unchecked records will stay separate.",
+          )
+        }}
+      </p>
       <div class="gridform">
         <label
           >{{ tr("標題", "Title") }} *<input
@@ -121,7 +164,7 @@ function follow(a: Episode) {
         class="scroll"
         select
         v-model="draft.relatedEventIds"
-        :rows="s.rows"
+        :rows="options"
       />
       <div class="actions">
         <button class="primary" :disabled="s.busy">
@@ -141,7 +184,14 @@ function follow(a: Episode) {
         <NuxtLink :to="'/timeline?ep=' + a.id" class="textlink"
           >{{ a.title }} →</NuxtLink
         >
-        <p>{{ a.startDate }} {{ a.endDate }} · {{ t(a.status) }}</p>
+        <p>
+          {{ a.startDate }} {{ a.endDate }} ·
+          {{ t(s.automatic.has(a.id) ? "autoGroup" : a.status) }}
+        </p>
+        <p v-if="s.automatic.has(a.id)">
+          {{ t(s.automatic.get(a.id)!.reason) }} ·
+          {{ a.relatedEventIds.length }} {{ tr("筆紀錄", "records") }}
+        </p>
         <p v-if="related(a)[0]">
           {{ s.date(related(a)[0]!) }} · {{ s.title(related(a)[0]!) }}
         </p>
@@ -152,6 +202,7 @@ function follow(a: Episode) {
           <div class="actions">
             <button class="outline" @click="edit(a)">
               {{ t("edit") }}</button><NuxtLink
+              v-if="!s.automatic.has(a.id)"
               class="outline"
               :to="'/records/new?ep=' + a.id"
               >{{ t("add") }}</NuxtLink
@@ -165,7 +216,11 @@ function follow(a: Episode) {
             <p>{{ describe(e, s.lang) }}</p>
           </div>
           <button class="danger" @click="save(a, true)">
-            {{ tr("刪除健康事件", "Delete episode") }}
+            {{
+              s.automatic.has(a.id)
+                ? tr("拆開此組", "Separate records")
+                : tr("刪除健康事件", "Delete episode")
+            }}
           </button></template
         >
       </section></template

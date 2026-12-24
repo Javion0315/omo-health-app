@@ -110,6 +110,10 @@ export async function demo(d: Data, reset = false) {
     [4, "weight", { weightValue: 4.15, unit: "kg" }],
   ];
   const ids = events.map((_, i) => seed(i));
+  const prefs = d.settings.preferences;
+  prefs.separateEventIds = prefs.separateEventIds.filter(
+    (id) => !ids.includes(id),
+  );
   d.events = d.events.filter((e) => !e.isDemo || !ids.includes(e.id));
   d.files = d.files.filter((f) => !f.isDemo || !ids.includes(f.eventId));
   events.forEach(([h, category, details, notes], i) =>

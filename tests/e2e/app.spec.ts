@@ -135,7 +135,7 @@ test("controlled offline reload, attachments, summary and local writes", async (
   await p.reload();
   await expect(p.getByText(/目前處於離線/)).toBeVisible();
   await p.locator("nav .timeline").click();
-  await p.getByText("完整時間軸").click();
+  await p.getByRole("link", { name: "完整時間軸", exact: true }).click();
   await p.getByText("嘔吐", { exact: true }).last().click();
   await expect(p.locator(".file img")).toBeVisible();
   await p.goto("/records/new?cat=symptom");
@@ -314,7 +314,7 @@ test("calendar, episode links, summary and independent deletion", async ({
   p.once("dialog", (d) => d.accept());
   await p.getByText("刪除健康事件").click();
   await expect(p.getByText(/Course 17/)).toHaveCount(0);
-  await p.getByText("完整時間軸").click();
+  await p.getByRole("link", { name: "完整時間軸", exact: true }).click();
   await expect(p.locator(".row i.symptom").first()).toBeVisible();
 });
 
@@ -683,4 +683,39 @@ test("automatic CLIP inference for synthetic food and red samples offline", asyn
   });
   await expect(p.locator(".urgent")).toContainText("急診");
   await expect(appearance).toHaveValue("");
+});
+
+test("automatic episode, review, separate, resume and save corrections", async ({
+  page: p,
+}) => {
+  await start(p);
+  await p.goto("/records/new?cat=symptom");
+  await p.getByLabel("外觀").fill("Episode fixture");
+  await save(p);
+  await p.goto("/medical/new");
+  await p.getByLabel("醫療院所").fill("Episode clinic");
+  await p.getByLabel("就醫原因").fill("餐後嘔吐");
+  await save(p);
+  await p.getByText(/查看自動整理的健康事件/).click();
+  const open = () => p.locator('a[href*="ep=auto-"]').first().click();
+  await open();
+  await expect(p.locator(".track")).toHaveCount(2);
+  await p.getByText("匯出此次病程摘要").click();
+  await p.getByText("產生摘要草稿").click();
+  await expect(p.locator("article")).toContainText("關聯待核對");
+  await p.goto("/timeline");
+  await open();
+  p.once("dialog", (d) => d.accept());
+  await p.getByText("拆開此組").click();
+  await expect(p).toHaveURL(/\/timeline$/);
+  await p.reload();
+  await p.getByText(/恢復所有已拆開/).click();
+  await open();
+  await p.getByRole("button", { name: "編輯", exact: true }).click();
+  await p.getByLabel("標題").fill("Corrected group");
+  await p.getByRole("button", { name: "儲存", exact: true }).click();
+  await expect(p).toHaveURL(/ep=[0-9a-f]{8}-/);
+  await p.reload();
+  await expect(p.getByText(/Corrected group/)).toBeVisible();
+  await expect(p.locator(".track")).toHaveCount(2);
 });

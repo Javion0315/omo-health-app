@@ -3,7 +3,8 @@ import type { Intent } from "../domain/suggest";
 import { defineStore } from "pinia";
 import { initial, Local } from "../infrastructure/repo";
 import { demo } from "../infrastructure/demo";
-import { filterRows, type Episode, type EventRow } from "../domain/model";
+import { groupEpisodes } from "../domain/episodes";
+import { uid, filterRows, type Episode, type EventRow } from "../domain/model";
 import { label, title } from "../domain/words";
 import {
   HeartPulse,
@@ -102,9 +103,45 @@ export const useHealth = defineStore("health", () => {
       await demo(d, reset);
       await repo.replace(d);
     }, "/");
-  const episodes = computed(() =>
+  const manual = computed(() =>
     data.value.episodes.filter((e) => e.petId === pet.value?.id),
   );
+  const separate = computed(() => {
+    const ids = new Set(data.value.settings.preferences.separateEventIds);
+    return rows.value.filter((e) => ids.has(e.id)).map((e) => e.id);
+  });
+  const automatic = computed(() =>
+    groupEpisodes(rows.value, manual.value, separate.value, t),
+  );
+  const episodes = computed(() => {
+    const dates = new Map(rows.value.map((e) => [e.id, e.occurredAt]));
+    const latest = (a: Episode) =>
+      a.relatedEventIds.reduce((date, id) => {
+        const when = dates.get(id);
+        return when && when > date ? when : date;
+      }, a.startDate);
+    return [
+      ...manual.value,
+      ...Array.from(automatic.value.values(), (g) => g.episode),
+    ]
+      .map((a) => ({ a, date: latest(a) }))
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((x) => x.a);
+  });
+  function resetGrouping() {
+    const ids = new Set(separate.value);
+    return run(
+      () =>
+        repo.change((d) => {
+          const prefs = d.settings.preferences;
+          prefs.separateEventIds = prefs.separateEventIds.filter(
+            (id) => !ids.has(id),
+          );
+        }),
+      undefined,
+      "saved",
+    );
+  }
   async function demoIntent(index: number, signal: AbortSignal) {
     if (
       !pet.value?.isDemo ||
@@ -130,18 +167,30 @@ export const useHealth = defineStore("health", () => {
   }
   function saveEpisode(ep: Episode, erase = false) {
     if (ep.petId !== pet.value?.id) return;
+    const previous = episodes.value.find((a) => a.id === ep.id);
+    const auto = automatic.value.has(ep.id);
+    const saved = auto ? { ...ep, id: uid() } : ep;
+    const kept = new Set(erase ? [] : ep.relatedEventIds);
     return run(
       () =>
         repo.change((d) => {
           d.episodes = d.episodes.filter((a) => a.id !== ep.id);
-          if (!erase) d.episodes.unshift(ep);
+          if (!erase) d.episodes.unshift(saved);
+          const separate = new Set(d.settings.preferences.separateEventIds);
+          for (const id of previous?.relatedEventIds || [])
+            if (!kept.has(id)) separate.add(id);
+          for (const id of kept) separate.delete(id);
+          d.settings.preferences.separateEventIds = [...separate];
         }),
-      undefined,
+      auto && !erase ? "/timeline?ep=" + saved.id : undefined,
       erase ? "deleted" : "saved",
     );
   }
   return {
     episodes,
+    automatic,
+    separate,
+    resetGrouping,
     demoIntent,
     saveEpisode,
     data,

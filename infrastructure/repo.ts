@@ -32,8 +32,8 @@ export const initial = (): Data => ({
     locale: "zh-TW",
     displayTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     demoMode: false,
-    schemaVersion: 2,
-    preferences: {},
+    schemaVersion: 3,
+    preferences: { separateEventIds: [] },
   },
 });
 export function migrate(raw: unknown) {
@@ -44,13 +44,29 @@ export function migrate(raw: unknown) {
     raw.settings &&
     typeof raw.settings === "object" &&
     "schemaVersion" in raw.settings &&
-    raw.settings.schemaVersion === 1 &&
-    !("episodes" in raw)
+    ((raw.settings.schemaVersion === 1 && !("episodes" in raw)) ||
+      raw.settings.schemaVersion === 2)
   )
     return {
       ...raw,
-      settings: { ...raw.settings, schemaVersion: 2 },
-      episodes: [],
+      settings: {
+        ...raw.settings,
+        schemaVersion: 3,
+        preferences: {
+          ...z
+            .strictObject({
+              demoEpisodesSeeded: z.boolean().optional(),
+              separateEventIds: z.array(z.never()).max(0).optional(),
+            })
+            .parse(
+              "preferences" in raw.settings
+                ? raw.settings.preferences
+                : undefined,
+            ),
+          separateEventIds: [],
+        },
+      },
+      ...(raw.settings.schemaVersion === 1 ? { episodes: [] } : {}),
     };
   return raw;
 }
@@ -65,6 +81,12 @@ export function validate(data: unknown) {
   )
     throw Error("invalid");
   const map = new Map(d.events.map((e) => [e.id, e]));
+  const separate = d.settings.preferences.separateEventIds;
+  if (
+    new Set(separate).size !== separate.length ||
+    separate.some((id) => !map.has(id))
+  )
+    throw Error("invalid");
   for (const ep of d.episodes) {
     const refs = ep.relatedEventIds;
     if (
@@ -100,6 +122,8 @@ export function validate(data: unknown) {
   return d;
 }
 export function remove(d: Data, id: string) {
+  const prefs = d.settings.preferences;
+  prefs.separateEventIds = prefs.separateEventIds.filter((k) => k !== id);
   for (const ep of d.episodes)
     ep.relatedEventIds = ep.relatedEventIds.filter((k) => k !== id);
   d.events = d.events.filter((e) => e.id !== id);

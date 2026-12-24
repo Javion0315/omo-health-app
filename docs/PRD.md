@@ -34,3 +34,9 @@
 - 選取影像並解碼後立即執行[本機 CLIP 外觀比對](VISUAL.md)，無須手動指定類別。支援照片與影片的單格，可另行查看局部像素。將長邊縮至最多 540 像素，九宮格取所選格中央的正方形。光線、背景、飼料、拍攝角度、影片壓縮與選取位置都會影響結果。門檻是畫面描述用的經驗值，沒有醫學敏感度或特異性資料。
 - 紅色或較暗區域只提示飼主核對，不辨認血、異物、病因或消化程度。自動分類只描述外觀，不診斷、分級或給予用藥建議。影像無法使用時保留手動輸入。可明確選擇將帶有未確認標記的 AI 描述追加至外觀原文，與手動觀察區分，維持 160 字限制。原附件與時間沿用既有驗證及儲存流程。
 - 參考 [VCA 動物醫院的貓咪嘔吐與逆流說明](https://vcahospitals.com/know-your-pet/vomiting-in-cats)、[Garden State Veterinary Specialists 急診警訊](https://www.gsvs.org/eatontown-nj/blog/cat-vomiting-emergency-care/) 與 [Cornell 貓科健康中心](https://www.vet.cornell.edu/departments-centers-and-institutes/cornell-feline-health-center/health-information/feline-health-topics/vomiting)。產品尚未經獸醫臨床驗證。
+
+## 健康事件自動整理
+
+同一隻貓至少兩筆紀錄才成組。既有明確連結可跨越 72 小時，多次就醫共用的附件或給藥紀錄不作為合併依據。其餘以最早發生時間起算 72 小時，重複觀察採明確症狀類別，就醫原因和觀察文字由本機分類器比對嘔吐、腹瀉、咳嗽、打噴嚏。無法判定時保留單筆。此範圍是整理偏好，沒有醫療判定意義。
+
+自動組別與列印摘要標示關聯待核對。手動病程優先，移出的紀錄、拆開的組別或刪除病程後的成員暫停自動分組，可按寵物恢復。完整時間軸保留各筆原文與時間。

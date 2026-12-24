@@ -14,6 +14,7 @@ const mode = ref<Mode>(q.ep ? "episode" : "quick"),
       ? s.episodes.find((e) => e.id === epId.value)
       : undefined,
   );
+const auto = computed(() => s.automatic.get(epId.value));
 const reason = ref(""),
   questions = ref(""),
   past = ref(""),
@@ -156,7 +157,8 @@ function print() {
           }}<select required v-model="epId">
             <option value="">—</option>
             <option v-for="a in s.episodes" :value="a.id" :key="a.id">
-              {{ a.title }}
+              {{ a.title }} · {{ a.startDate }}
+              {{ s.automatic.has(a.id) ? t("autoGroup") : "" }}
             </option>
           </select></label
         >
@@ -294,11 +296,18 @@ function print() {
         </h3>
         <p v-if="reason">{{ reason }}</p>
         <template v-if="ep"
-          ><strong>{{ ep.title }}</strong>
+          ><strong
+            >{{ auto ? l(auto.titleKey) : ep.title
+            }}<span v-if="auto && bilingual" lang="en">{{
+              en(auto.titleKey)
+            }}</span></strong
+          >
           <p>
-            {{ l(ep.status) }}
-            <span v-if="bilingual" lang="en">{{ en(ep.status) }}</span> ·
-            {{ ep.startDate }} {{ ep.endDate }}
+            {{ l(auto ? "autoGroup" : ep.status) }}
+            <span v-if="bilingual" lang="en">{{
+              en(auto ? "autoGroup" : ep.status)
+            }}</span>
+            · {{ ep.startDate }} {{ ep.endDate }}
           </p>
           <p v-if="ep.description">{{ ep.description }}</p>
           <p v-if="ep.ownerNotes">{{ ep.ownerNotes }}</p></template

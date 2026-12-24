@@ -14,7 +14,15 @@ import {
   type FileRow,
 } from "../../domain/model";
 import { clinical } from "../../domain/clinical";
-import { Local, validate, initial, restore } from "../../infrastructure/repo";
+import { groupEpisodes } from "../../domain/episodes";
+import {
+  Local,
+  validate,
+  initial,
+  restore,
+  backup,
+  remove,
+} from "../../infrastructure/repo";
 const p = { ...blankPet(), name: "Test" };
 const e = eventSchema.parse({
   id: uid(),
@@ -138,7 +146,7 @@ it("atomic CRUD, stale tab protection, attachment cleanup", async () => {
 it("converts v1 backup twice without changing evidence or source times", async () => {
   const legacy: Record<string, unknown> = {
     ...data,
-    settings: { ...data.settings, schemaVersion: 1 },
+    settings: { ...data.settings, preferences: {}, schemaVersion: 1 },
     files: [{ ...f, blob: btoa("%PDF-1.7") }],
   };
   delete legacy.episodes;
@@ -224,7 +232,7 @@ it("opens a v1 IndexedDB snapshot repeatedly and upgrades on next write", async 
   db.version(1).stores({ state: "key" });
   const legacy: Record<string, unknown> = {
     ...data,
-    settings: { ...data.settings, schemaVersion: 1 },
+    settings: { ...data.settings, preferences: {}, schemaVersion: 1 },
   };
   delete legacy.episodes;
   try {
@@ -240,7 +248,7 @@ it("opens a v1 IndexedDB snapshot repeatedly and upgrades on next write", async 
     }
     await repo.profile(p);
     const stored = await db.table("state").get("local");
-    expect(stored.data.settings.schemaVersion).toBe(2);
+    expect(stored.data.settings.schemaVersion).toBe(3);
     expect((await repo.read()).events).toEqual(data.events);
   } finally {
     db.close();
@@ -274,4 +282,84 @@ it("backfills only existing synthetic records once and respects deletion", () =>
   expect(d.episodes).toHaveLength(1);
   seedEpisodes(d, true);
   expect(d.episodes).toHaveLength(2);
+});
+
+const after = (h: number) =>
+  new Date(Date.parse(e.occurredAt) + 3600000 * h).toISOString();
+const consult = (reason: string, h = 1) =>
+  eventSchema.parse({
+    ...visit,
+    occurredAt: after(h),
+    details: { clinicName: "A", reason },
+  });
+const group = (events: typeof data.events) =>
+  groupEpisodes(events, [], [], (k) => k);
+it("groups observations with matching visits by occurrence time and limits chaining", () => {
+  for (const reason of ["嘔吐", "餐後嘔吐", "threw up", "vomiting"]) {
+    const v = consult(reason, 72);
+    const later = { ...e, id: uid(), occurredAt: after(73) };
+    const g = group([later, v, e]);
+    expect(g.size, reason).toBe(1);
+    expect([...g.values()][0]?.episode.relatedEventIds).toEqual([e.id, v.id]);
+  }
+  expect(group([e, consult("嘔吐", 73)]).size).toBe(0);
+});
+it("keeps unrelated, uncertain, negated, separate and other pet records apart", () => {
+  for (const reason of [
+    "腹瀉",
+    "嘔吐和腹瀉",
+    "沒有嘔吐",
+    "no vomiting",
+    "健康檢查",
+  ])
+    expect(group([e, consult(reason)]).size, reason).toBe(0);
+  expect(group([e, { ...visit, petId: uid() }]).size).toBe(0);
+  expect(groupEpisodes(data.events, [], [e.id], (k) => k).size).toBe(0);
+  const linked = group([e, { ...visit, occurredAt: after(150) }]);
+  expect([...linked.values()][0]?.reason).toBe("linkedGroup");
+  expect(
+    groupEpisodes(
+      data.events,
+      Array.from(linked.values(), (g) => g.episode),
+      [],
+      (k) => k,
+    ).size,
+  ).toBe(0);
+});
+it("groups repeated observations independently of input order and language", () => {
+  const again = { ...e, id: uid(), occurredAt: after(3) };
+  const other = consult("咳嗽");
+  const en = group([again, other, e]);
+  const zh = groupEpisodes([e, again, other], [], [], () => "嘔吐");
+  expect([...en.keys()]).toEqual([...zh.keys()]);
+  expect([...zh.values()][0]?.episode.relatedEventIds).toEqual([
+    e.id,
+    again.id,
+  ]);
+  expect([...zh.values()][0]?.episode.startDate).toBe("2026-10-19");
+});
+it("upgrades v2 backups and preserves separation across backup, restore and removal", async () => {
+  const old = {
+    ...data,
+    files: [],
+    settings: {
+      ...data.settings,
+      schemaVersion: 2,
+      preferences: { demoEpisodesSeeded: true },
+    },
+  };
+  const d = await restore(new Blob([JSON.stringify(old)]));
+  expect(d.settings.preferences).toEqual({
+    demoEpisodesSeeded: true,
+    separateEventIds: [],
+  });
+  d.settings.preferences.separateEventIds = [e.id];
+  expect(await restore(await backup(d))).toEqual(d);
+  for (const ids of [[uid()], [e.id, e.id]]) {
+    const invalid = structuredClone(d);
+    invalid.settings.preferences.separateEventIds = ids;
+    await expect(restore(await backup(invalid))).rejects.toThrow();
+  }
+  remove(d, e.id);
+  expect(validate(d).settings.preferences.separateEventIds).toEqual([]);
 });

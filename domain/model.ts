@@ -67,8 +67,11 @@ export const settings = z.strictObject({
   locale: z.enum(["zh-TW", "en"]),
   displayTimezone: zone,
   demoMode: z.boolean(),
-  schemaVersion: z.literal(2),
-  preferences: z.strictObject({ demoEpisodesSeeded: z.boolean().optional() }),
+  schemaVersion: z.literal(3),
+  preferences: z.strictObject({
+    separateEventIds: z.array(id).max(10000),
+    demoEpisodesSeeded: z.boolean().optional(),
+  }),
 });
 export const cats = [
   "symptom",

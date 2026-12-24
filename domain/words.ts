@@ -1,6 +1,11 @@
 import { type EventRow } from "./model";
 const words: Record<string, string> = {
   cat: "貓|Cat",
+  autoGroup:
+    "自動整理・關聯待核對|Automatically grouped · Association unverified",
+  linkedGroup: "依已連結的紀錄整理|Grouped by existing links",
+  matchedGroup: "72 小時內有相符的症狀|Matching symptoms within 72 hours",
+  visitGroup: "就醫相關紀錄|Visit records",
   ongoing: "追蹤中|Ongoing",
   improving: "改善中|Improving",
   closed: "已結束|Closed",

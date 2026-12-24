@@ -4,7 +4,8 @@ import { cats, filterRows, type EventRow } from "../../domain/model";
 
 import { useHealth } from "../store";
 const { part } = defineProps<{ part: string }>();
-const view = useRoute().query.view,
+const route = useRoute();
+const view = computed(() => route.query.view),
   med = part === "medical",
   log = part === "records";
 const s = useHealth(),
@@ -131,6 +132,15 @@ function reset() {
     <CalendarPanel v-if="log && view !== 'all'" /><EpisodePanel
       v-else-if="!med && view !== 'all'"
     /><template v-else>
+      <NuxtLink
+        v-if="!med && !log && s.automatic.size"
+        to="/timeline"
+        class="textlink"
+        >{{
+          tr("查看自動整理的健康事件", "Review automatically grouped episodes")
+        }}
+        ({{ s.automatic.size }}) →</NuxtLink
+      >
       <div v-if="!med" class="chips">
         <button
           v-for="k in [
