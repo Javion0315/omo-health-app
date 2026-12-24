@@ -22,6 +22,30 @@ const types = {
 };
 http
   .createServer(async (req, res) => {
+    if (req.url.split("?")[0] === "/api/organize") {
+      if (
+        req.method !== "POST" ||
+        req.headers["transfer-encoding"] ||
+        Number(req.headers["content-length"] || 0) > 2048
+      ) {
+        res.writeHead(400, { "Cache-Control": "no-store" }).end();
+        return;
+      }
+      const { default: api } = await import("./api/organize.ts");
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const reply = await api.fetch(
+        new Request("http://localhost" + req.url, {
+          method: "POST",
+          headers: req.headers,
+          body: Buffer.concat(chunks),
+        }),
+      );
+      res
+        .writeHead(reply.status, Object.fromEntries(reply.headers))
+        .end(await reply.text());
+      return;
+    }
     if (req.url.split("?")[0] === "/api/demo") {
       const { default: api } = await import("./api/demo.ts");
       if (

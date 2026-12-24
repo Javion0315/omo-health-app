@@ -168,8 +168,8 @@ async function runDemo() {
     <p>
       {{
         tr(
-          "自己輸入的文字只在裝置上處理。請核對分類、時間和數量。",
-          "Your own notes stay on this device. Check the category, time and quantities.",
+          "原文留在本機。請核對分類、時間和數量。",
+          "Original text stays on this device. Check the category, time and quantities.",
         )
       }}
     </p>

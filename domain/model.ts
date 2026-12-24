@@ -40,7 +40,20 @@ export const petSchema = z.strictObject({
   neuteredStatus: z.enum(["", "yes", "no"]),
   allergies: note,
   medicalHistory: note,
-  avatar: z.literal("tabby"),
+  avatar: z.union([
+    z.literal("tabby"),
+    z
+      .string()
+      .max(260000)
+      .regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/)
+      .refine((value) => {
+        try {
+          return atob(value.slice(23)).endsWith("\xff\xd9");
+        } catch {
+          return false;
+        }
+      }),
+  ]),
   createdAt: iso,
   updatedAt: iso,
   isDemo: z.boolean(),
@@ -67,7 +80,8 @@ export const settings = z.strictObject({
   locale: z.enum(["zh-TW", "en"]),
   displayTimezone: zone,
   demoMode: z.boolean(),
-  schemaVersion: z.literal(3),
+  activePetId: id.optional(),
+  schemaVersion: z.literal(5),
   preferences: z.strictObject({
     separateEventIds: z.array(id).max(10000),
     demoEpisodesSeeded: z.boolean().optional(),
@@ -278,6 +292,11 @@ const formats: Record<string, [string, number, string, number]> = {
 };
 export async function checkFile(f: FileRow) {
   attachment.parse(f);
+  await checkBytes(f);
+}
+export async function checkBytes(
+  f: Pick<FileRow, "filename" | "mimeType" | "blob" | "size">,
+) {
   const fmt = formats[f.filename.split(".").pop()!.toLowerCase()];
   if (
     !f.filename.includes(".") ||

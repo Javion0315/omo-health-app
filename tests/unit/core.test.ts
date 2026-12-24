@@ -248,7 +248,7 @@ it("opens a v1 IndexedDB snapshot repeatedly and upgrades on next write", async 
     }
     await repo.profile(p);
     const stored = await db.table("state").get("local");
-    expect(stored.data.settings.schemaVersion).toBe(3);
+    expect(stored.data.settings.schemaVersion).toBe(5);
     expect((await repo.read()).events).toEqual(data.events);
   } finally {
     db.close();

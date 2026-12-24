@@ -23,6 +23,17 @@ const quick = ["symptom", "feeding", "medication", "medical_visit"] as const;
       ><Plus />{{ t("add") }}</NuxtLink
     >
   </div>
+  <div v-if="!s.pet!.isDemo" class="actions mb-5">
+    <PetSwitcher class="w-full" @choose="s.switchPet" />
+    <button
+      class="outline"
+      v-if="s.personalPets.length < 20"
+      :disabled="s.busy"
+      @click="s.creating = true"
+    >
+      ＋ {{ tr("新增貓咪", "Add cat") }}
+    </button>
+  </div>
   <section class="hero">
     <div>
       <h2>{{ s.pet!.name }}</h2>
@@ -41,7 +52,11 @@ const quick = ["symptom", "feeding", "medication", "medical_visit"] as const;
         ><ChevronRight
       /></NuxtLink>
     </div>
-    <img src="/omo.webp" alt="" />
+    <img
+      :src="s.pet!.avatar === 'tabby' ? '/omo.webp' : s.pet!.avatar"
+      :class="{ 'own-photo': s.pet!.avatar !== 'tabby' }"
+      alt=""
+    />
     <div class="stats">
       <div>
         <small>{{ tr("最近體重", "Last weight") }}</small><b>{{
@@ -100,3 +115,22 @@ const quick = ["symptom", "feeding", "medication", "medical_visit"] as const;
     </aside>
   </div>
 </template>
+<style scoped>
+.hero img.own-photo {
+  width: min(31%, 180px);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  top: 50%;
+  transform: translateY(-50%);
+  right: 4%;
+  object-fit: cover;
+}
+@media (max-width: 760px) {
+  .hero img.own-photo {
+    width: min(30%, 96px);
+    top: 12px;
+    transform: none;
+  }
+}
+</style>

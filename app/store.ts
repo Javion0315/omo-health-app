@@ -1,3 +1,4 @@
+import { entry, type Draft } from "../domain/diary";
 import demoData from "../domain/demo.json";
 import type { Intent } from "../domain/suggest";
 import { defineStore } from "pinia";
@@ -41,9 +42,29 @@ export const useHealth = defineStore("health", () => {
   const lang = computed(() => data.value.settings.locale);
   const t = (k: string) => label(k, lang.value);
   const tr = (zh: string, en: string) => (lang.value === "en" ? en : zh);
-  const pet = computed(() =>
-    data.value.pets.find((p) => p.isDemo === data.value.settings.demoMode),
+  const personalPets = computed(() => data.value.pets.filter((p) => !p.isDemo));
+  const personalPet = computed(
+    () =>
+      personalPets.value.find(
+        (p) => p.id === data.value.settings.activePetId,
+      ) ?? personalPets.value[0],
   );
+  const pet = computed(() =>
+    data.value.settings.demoMode
+      ? data.value.pets.find((p) => p.isDemo)
+      : personalPet.value,
+  );
+  function switchPet(id: string) {
+    if (!personalPets.value.some((p) => p.id === id) || busy.value) return;
+    return run(
+      () =>
+        repo.change((d) => {
+          d.settings.activePetId = id;
+          d.settings.demoMode = false;
+        }),
+      "/",
+    );
+  }
   const rows = computed(() =>
     filterRows(data.value.events.filter((e) => e.petId === pet.value?.id)),
   );
@@ -142,6 +163,49 @@ export const useHealth = defineStore("health", () => {
       "saved",
     );
   }
+  function saveBatch(
+    items: Draft[],
+    tz: string,
+    petId: string,
+    done: () => void,
+  ) {
+    return run(
+      async () => {
+        const p = pet.value;
+        if (!p || p.id !== petId || !items.length || items.length > 10)
+          throw Error("invalid");
+        const additions = items.map((item) => entry(item, p, tz));
+        await repo.change((d) => {
+          d.events.push(...additions);
+        });
+        done();
+      },
+      "/timeline?view=all",
+      "saved",
+    );
+  }
+  async function classifyGroups(groups: number[][], signal: AbortSignal) {
+    if (pet.value?.isDemo || !navigator.onLine) throw Error();
+    const res = await fetch("/api/organize", {
+      method: "POST",
+      cache: "no-store",
+      redirect: "error",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      headers: { "Content-Type": "application/json", "x-omo-consent": "once" },
+      body: JSON.stringify(groups),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
+    });
+    if (!res.ok) throw Error();
+    const { model, intents } = await res.json();
+    if (
+      !demoData.models.includes(model) ||
+      !Array.isArray(intents) ||
+      intents.length !== groups.length
+    )
+      throw Error();
+    return { model: String(model), intents: intents.map(String) };
+  }
   async function demoIntent(index: number, signal: AbortSignal) {
     if (
       !pet.value?.isDemo ||
@@ -187,10 +251,15 @@ export const useHealth = defineStore("health", () => {
     );
   }
   return {
+    personalPets,
+    personalPet,
+    switchPet,
     episodes,
     automatic,
     separate,
     resetGrouping,
+    saveBatch,
+    classifyGroups,
     demoIntent,
     saveEpisode,
     data,

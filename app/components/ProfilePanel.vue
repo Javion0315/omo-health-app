@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { makeAvatar } from "../../infrastructure/avatar";
+import { Camera } from "@lucide/vue";
 import { useHealth, repo } from "../store";
 import { blankPet, options, now, MB } from "../../domain/model";
 import { initial, backup, restore } from "../../infrastructure/repo";
@@ -6,6 +8,34 @@ const props = defineProps<{ fresh?: boolean }>();
 const s = useHealth(),
   { tr, t } = s;
 const p = ref(props.fresh ? blankPet() : structuredClone(s.pet!));
+const choosing = ref(false),
+  photoError = ref(""),
+  picker = ref<HTMLInputElement>();
+function switchCat(id: string) {
+  if (
+    !choosing.value &&
+    (JSON.stringify(p.value) === JSON.stringify(s.pet) || confirm(t("discard")))
+  )
+    s.switchPet(id);
+}
+async function pickPhoto() {
+  const input = picker.value;
+  const file = input?.files?.[0];
+  if (!input || !file || choosing.value) return;
+  input.value = "";
+  photoError.value = "";
+  choosing.value = true;
+  try {
+    p.value.avatar = await makeAvatar(file);
+  } catch {
+    photoError.value = tr(
+      "無法讀取照片。請選擇 10 MB 以內的 JPEG、PNG 或 WebP 圖片。",
+      "Cannot read photo. Choose a JPEG, PNG or WebP up to 10 MB.",
+    );
+  } finally {
+    choosing.value = false;
+  }
+}
 const storage = ref(""),
   persisted = ref(false);
 async function estimate() {
@@ -29,11 +59,12 @@ async function persist() {
   }
 }
 function save() {
+  if (choosing.value) return;
   s.run(() => repo.profile({ ...p.value, updatedAt: now() }), "/", "saved");
 }
 function personal() {
-  const real = s.data.pets.find((x) => !x.isDemo);
-  if (real) s.run(() => repo.profile(real), "/");
+  const real = s.personalPet;
+  if (real) s.switchPet(real.id);
   else s.creating = true;
 }
 function download() {
@@ -93,7 +124,104 @@ function reset() {
 <template>
   <section class="narrow">
     <h1 class="mb-5">{{ t(fresh ? "profile" : "settings") }}</h1>
+    <section v-if="!fresh" class="panel mb-5">
+      <div class="between">
+        <h2>{{ tr("貓咪管理", "Cat profiles") }}</h2>
+        <button
+          type="button"
+          class="primary"
+          :disabled="s.busy || s.personalPets.length >= 20"
+          @click="s.creating = true"
+        >
+          {{ tr("新增貓咪檔案", "Add cat profile") }}
+        </button>
+      </div>
+      <p v-if="s.personalPets.length >= 20" class="mt-3">
+        {{
+          tr(
+            "個人空間已達 20 隻貓咪上限。",
+            "You've reached the limit of 20 personal cat profiles.",
+          )
+        }}
+      </p>
+      <p v-else-if="s.pet?.isDemo" class="mt-3">
+        {{
+          tr(
+            "目前為展示模式。新增後會切換到個人空間，展示資料會保留。",
+            "You're in demo mode. Saving a new cat opens your personal space and keeps the demo data.",
+          )
+        }}
+      </p>
+      <p v-else class="mt-3">
+        {{ tr("個人檔案", "Personal profiles") }} ·
+        {{ s.personalPets.length }} / 20
+      </p>
+      <PetSwitcher @choose="switchCat" />
+    </section>
+    <h2 v-else-if="s.pet" class="mb-3">
+      {{ tr("新增貓咪檔案", "Add cat profile") }}
+    </h2>
     <form class="panel" @submit.prevent="save">
+      <div class="photo-editor">
+        <button
+          type="button"
+          class="portrait"
+          :aria-label="tr('選擇貓咪照片', 'Choose cat photo')"
+          :disabled="choosing || s.busy"
+          @click="picker?.click()"
+        >
+          <img v-if="p.avatar !== 'tabby'" :src="p.avatar" alt="" />
+          <img v-else-if="p.isDemo" src="/omo.webp" alt="" />
+          <span v-else aria-hidden="true">{{
+            Array.from(p.name.trim())[0] || "＋"
+          }}</span>
+          <Camera :size="30" aria-hidden="true" />
+        </button>
+        <div>
+          <input
+            ref="picker"
+            hidden
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            @change="pickPhoto"
+          />
+          <button
+            type="button"
+            class="outline"
+            :disabled="choosing || s.busy"
+            @click="picker?.click()"
+          >
+            {{
+              choosing
+                ? tr("處理中…", "Processing…")
+                : p.avatar === "tabby"
+                  ? tr("新增照片", "Add photo")
+                  : tr("更換照片", "Change photo")
+            }}
+          </button>
+          <button
+            v-if="p.avatar !== 'tabby'"
+            type="button"
+            class="textlink"
+            :disabled="choosing || s.busy"
+            @click="
+              p.avatar = 'tabby';
+              photoError = '';
+            "
+          >
+            {{ tr("移除照片", "Remove photo") }}
+          </button>
+          <p>
+            <small>{{
+              tr(
+                "JPEG、PNG、WebP，最多 10 MB。儲存後只保留置中裁切的頭像。",
+                "JPEG, PNG or WebP up to 10 MB. Only the centered thumbnail is saved.",
+              )
+            }}</small>
+          </p>
+          <p v-if="photoError" role="alert" class="alert">{{ photoError }}</p>
+        </div>
+      </div>
       <div class="gridform">
         <label
           >{{ t("name") }} *<input v-model="p.name" required maxlength="160"
@@ -122,7 +250,7 @@ function reset() {
         </label>
       </div>
       <div class="actions">
-        <button class="primary" :disabled="s.busy">
+        <button class="primary" :disabled="s.busy || choosing">
           {{ t("save") }}</button><button
           v-if="fresh"
           type="button"
@@ -177,3 +305,40 @@ function reset() {
     </section>
   </section>
 </template>
+<style scoped>
+.photo-editor {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+.photo-editor > div {
+  flex: 1 1 148px;
+}
+.portrait {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  padding: 0;
+  background: var(--pale);
+  color: var(--forest);
+  font: 600 34px var(--serif);
+}
+.portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.portrait svg {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  padding: 6px;
+  border-radius: 50%;
+  background: var(--forest);
+  color: white;
+}
+</style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { overview } from "../../domain/diary";
 import { parseDate } from "@internationalized/date";
 import { today, filterRows, sourceDay } from "../../domain/model";
 import { label, type Lang } from "../../domain/words";
@@ -289,6 +290,16 @@ function print() {
         <p>{{ reports.main.profile }}</p>
         <p v-if="reports.english" lang="en">{{ reports.english.profile }}</p>
       </div>
+      <section v-if="overview(selected, primary)">
+        <h3>
+          {{ l("overviewLabel")
+          }}<span v-if="bilingual" lang="en">{{ en("overviewLabel") }}</span>
+        </h3>
+        <div class="pair">
+          <p>{{ overview(selected, primary) }}</p>
+          <p v-if="bilingual" lang="en">{{ overview(selected, "en") }}</p>
+        </div>
+      </section>
       <section v-if="reason || ep">
         <h3>
           {{ l("reason")

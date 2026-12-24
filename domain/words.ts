@@ -180,6 +180,8 @@ const words: Record<string, string> = {
   source:
     "飼主紀錄，未經獸醫師驗證。自由文字保留原文，未經翻譯。|Caregiver report, not verified by a veterinarian. Free text is untranslated.",
   unknown: "未記錄|Not recorded",
+  overviewLabel:
+    "病程重點（依勾選紀錄統計，非發作次數）|Highlights (selected records, not symptom frequency)",
   privacy:
     "清除瀏覽器資料可能遺失紀錄。本版本為產品展示用途。資料儲存於目前使用的瀏覽器，尚未提供正式醫療資料加密、帳號授權及跨裝置同步。請勿輸入真實個人敏感資訊或醫療文件。|Clearing browser data may erase records. Demo only. Records stay in this browser without application encryption, account access control or device sync. Do not enter sensitive information or real medical documents.",
   safety:

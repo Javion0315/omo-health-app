@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { recentSymptoms, overview } from "../../domain/diary";
 import type { suggest } from "../../domain/suggest";
 import { Upload, Camera, Trash2, ArrowLeft } from "@lucide/vue";
 import { icons, useHealth, repo } from "../store";
@@ -104,6 +105,33 @@ const relations = computed(() =>
       (category.value !== "medical_visit" ? "medical_visit" : "symptom"),
   ),
 );
+const recent = computed(() =>
+  recentSymptoms(s.rows, local.value, timezone.value),
+);
+const omit = ref<string[]>([]);
+const chosenRecent = computed(() =>
+  recent.value.filter((e) => !omit.value.includes(e.id)),
+);
+const clinics = computed(() =>
+  [
+    ...new Set(
+      s.rows.flatMap((e) =>
+        e.category === "medical_visit" ? [e.details.clinicName] : [],
+      ),
+    ),
+  ].slice(0, 3),
+);
+function useRecent() {
+  d.value.reason = overview(chosenRecent.value, s.lang);
+  d.value.relatedEventIds = [
+    ...new Set([
+      ...(Array.isArray(d.value.relatedEventIds)
+        ? d.value.relatedEventIds
+        : []),
+      ...chosenRecent.value.map((e) => e.id),
+    ]),
+  ];
+}
 const required = (k: string) =>
   ["clinicName", "reason", "weightValue", "unit", "symptomType"].includes(k);
 const router = useRouter();
@@ -322,6 +350,11 @@ const extra = (k: string) =>
       }}
     </h1>
     <QuickNote v-if="menu && !composing" v-model="notes" @review="review" />
+    <BatchNote
+      v-if="menu && !composing && !query.ep && notes.trim()"
+      :notes="notes"
+      @saved="dirty = false"
+    />
     <div v-if="menu && !composing" class="choices">
       <NuxtLink v-for="k in choices" :key="k" :to="target(k)"
         ><i :class="target(k).query.cat"
@@ -332,6 +365,54 @@ const extra = (k: string) =>
     <p v-else-if="!old && id !== 'new'">{{ t("empty") }}</p>
     <form v-else class="panel" @submit.prevent="save">
       <VomitWarning v-if="vomit" />
+      <div v-if="medical && !old" class="assist mb-5">
+        <template v-if="recent.length && !d.reason">
+          <strong>{{
+            tr(
+              "就醫原因草稿 · 近 72 小時，最多 20 筆",
+              "Visit draft · Last 72 hours, up to 20 entries",
+            )
+          }}</strong>
+          <p>{{ overview(chosenRecent, s.lang) }}</p>
+          <details>
+            <summary>{{ tr("核對症狀來源", "Review observations") }}</summary>
+            <label v-for="e in recent" :key="e.id"
+              ><input
+                type="checkbox"
+                :checked="!omit.includes(e.id)"
+                @change="
+                  omit = omit.includes(e.id)
+                    ? omit.filter((id) => id !== e.id)
+                    : [...omit, e.id]
+                "
+              />
+              {{ s.date(e) }} · {{ s.title(e) }} · {{ e.notes }}
+            </label>
+          </details>
+          <button
+            type="button"
+            class="outline"
+            :disabled="!chosenRecent.length"
+            @click="useRecent"
+          >
+            {{
+              tr("帶入原因並連結上述紀錄", "Use draft and link these records")
+            }}
+          </button>
+        </template>
+        <div v-if="clinics.length && !d.clinicName" class="actions">
+          <span>{{ tr("近期院所", "Recent clinics") }}</span>
+          <button
+            type="button"
+            v-for="c in clinics"
+            :key="c"
+            class="outline"
+            @click="d.clinicName = c"
+          >
+            {{ c }}
+          </button>
+        </div>
+      </div>
       <p v-if="medical" class="mb-5">{{ t("source") }}</p>
       <p>{{ tr("* 必填，其餘選填", "* Required, other fields optional") }}</p>
       <div class="gridform">

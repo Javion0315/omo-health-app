@@ -1,3 +1,4 @@
+import { verifyAvatar } from "./avatar";
 import { seedEpisodes } from "./demo";
 import Dexie from "dexie";
 import { z } from "zod";
@@ -18,7 +19,7 @@ import {
 export const schema = z.strictObject({
   settings,
   episodes: z.array(episodeSchema).max(1000),
-  pets: z.array(petSchema).max(2),
+  pets: z.array(petSchema).max(21),
   events: z.array(eventSchema).max(10000),
   files: z.array(attachment).max(1000),
 });
@@ -32,7 +33,7 @@ export const initial = (): Data => ({
     locale: "zh-TW",
     displayTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     demoMode: false,
-    schemaVersion: 3,
+    schemaVersion: 5,
     preferences: { separateEventIds: [] },
   },
 });
@@ -45,26 +46,33 @@ export function migrate(raw: unknown) {
     typeof raw.settings === "object" &&
     "schemaVersion" in raw.settings &&
     ((raw.settings.schemaVersion === 1 && !("episodes" in raw)) ||
-      raw.settings.schemaVersion === 2)
+      raw.settings.schemaVersion === 2 ||
+      raw.settings.schemaVersion === 3 ||
+      raw.settings.schemaVersion === 4)
   )
     return {
       ...raw,
       settings: {
         ...raw.settings,
-        schemaVersion: 3,
-        preferences: {
-          ...z
-            .strictObject({
-              demoEpisodesSeeded: z.boolean().optional(),
-              separateEventIds: z.array(z.never()).max(0).optional(),
-            })
-            .parse(
-              "preferences" in raw.settings
-                ? raw.settings.preferences
-                : undefined,
-            ),
-          separateEventIds: [],
-        },
+        schemaVersion: 5,
+        preferences:
+          (raw.settings.schemaVersion === 3 ||
+            raw.settings.schemaVersion === 4) &&
+          "preferences" in raw.settings
+            ? raw.settings.preferences
+            : {
+                ...z
+                  .strictObject({
+                    demoEpisodesSeeded: z.boolean().optional(),
+                    separateEventIds: z.array(z.never()).max(0).optional(),
+                  })
+                  .parse(
+                    "preferences" in raw.settings
+                      ? raw.settings.preferences
+                      : undefined,
+                  ),
+                separateEventIds: [],
+              },
       },
       ...(raw.settings.schemaVersion === 1 ? { episodes: [] } : {}),
     };
@@ -77,7 +85,11 @@ export function validate(data: unknown) {
   );
   if (
     new Set(ids).size !== ids.length ||
-    new Set(d.pets.map((p) => p.isDemo)).size !== d.pets.length
+    d.pets.filter((p) => p.isDemo).length > 1 ||
+    d.pets.filter((p) => !p.isDemo).length > 20 ||
+    ((d.settings.activePetId !== undefined ||
+      d.pets.filter((p) => !p.isDemo).length > 1) &&
+      !d.pets.some((p) => !p.isDemo && p.id === d.settings.activePetId))
   )
     throw Error("invalid");
   const map = new Map(d.events.map((e) => [e.id, e]));
@@ -159,6 +171,7 @@ export class Local implements Repository {
   async replace(raw: Data) {
     const data = validate(raw);
     await Promise.all(data.files.map(checkFile));
+    for (const pet of data.pets) await verifyAvatar(pet.avatar);
     const rev = uid();
     await db.transaction("rw", table, async () => {
       if (((await table.get("local"))?.rev || "") !== this.rev)
@@ -192,8 +205,11 @@ export class Local implements Repository {
   }
   async profile(p: Pet) {
     await this.change((d) => {
-      d.pets = [...d.pets.filter((x) => x.id !== p.id), p];
+      const index = d.pets.findIndex((x) => x.id === p.id);
+      if (index < 0) d.pets.push(p);
+      else d.pets[index] = p;
       d.settings.demoMode = p.isDemo;
+      if (!p.isDemo) d.settings.activePetId = p.id;
     });
   }
 }
@@ -230,5 +246,6 @@ export async function restore(file: Blob) {
   }));
   const d = validate({ ...raw, files });
   await Promise.all(files.map(checkFile));
+  for (const pet of d.pets) await verifyAvatar(pet.avatar);
   return d;
 }

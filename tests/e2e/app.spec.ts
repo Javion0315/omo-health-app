@@ -230,7 +230,7 @@ test("all other categories, backup and restore, reset demo", async ({
   await p.getByText("體驗展示模式").click();
   await expect(p.locator(".hero")).toContainText("4.15");
   await p.goto("/settings");
-  await p.locator("input[type=file]").setInputFiles(path);
+  await p.locator('input[accept=".json"]').setInputFiles(path);
   await expect(p.locator(".hero")).toContainText("3.88");
   await p.goto("/timeline?view=all");
   await p.getByRole("button", { name: "飲水", exact: true }).click();

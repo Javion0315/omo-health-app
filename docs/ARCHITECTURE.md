@@ -1,5 +1,11 @@
 # 架構與取捨
 
+## 多貓、分批輸入與病程整理
+
+settings.activePetId 指向個人空間中的貓咪，展示模式保留此選擇。切換時以 petId 重建快取中的頁面。事件讀取、就醫建議、統計與摘要都以目前檔案為範圍。所有檔案共用同一份快照，切換只做資料篩選，無法隔離共用裝置的其他使用者。
+
+BatchNote 將每段觀察保留為可編輯草稿，domain/diary.ts 在裝置上拆分與解析欄位。選用的 Gemini 端點只接收預覽過的詞表索引。app/store.ts 儲存前再次檢查 petId，所有草稿轉為有效事件後才在一次 Local.change 內寫入。就醫原因和病程重點使用同一個本機統計函式，沒有生成式醫療解讀。
+
 ## 由畫面到本機
 
 Nuxt 4 靜態 SPA 使用 app/pages/[...slug].vue 作為共用導覽與路由分派。HomePanel 由目前檔案計算統計。JournalPanel 分派月曆、醫療分類與時間軸，SummaryPanel 處理摘要，EventEditor 同時處理新增與詳情編輯，FileItem 管理短期 Blob URL。Pinia 的 useHealth 負責載入、訊息和操作狀態。中英文共用 Nuxt i18n locale，domain/words.ts 提供可獨立測試的詞彙，畫面短句用 tr 配對。

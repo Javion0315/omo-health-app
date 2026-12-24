@@ -165,7 +165,7 @@ function update() {
       <div v-if="!s.ready" class="p-8">
         {{ s.error ? "OMO HEALTH" : t("loading") }}
       </div>
-      <ProfilePanel v-else-if="s.creating" fresh />
+      <ProfilePanel v-else-if="s.creating" key="new-profile" fresh />
       <template v-else-if="!s.pet">
         <section class="intro">
           <div>
@@ -199,7 +199,15 @@ function update() {
       </template>
       <template v-else>
         <div class="flex items-center justify-between gap-2 mb-5">
-          <div class="eyebrow">
+          <div class="eyebrow flex items-center gap-2">
+            <img
+              v-if="s.pet.avatar !== 'tabby'"
+              :src="s.pet.avatar"
+              width="36"
+              height="36"
+              class="rounded-full shrink-0"
+              alt=""
+            />
             {{ s.pet.name }}　/　{{ tr("健康手帳", "Health journal") }}
           </div>
           <small v-if="s.pet.isDemo" class="badge">DEMO / SYNTHETIC DATA</small>
@@ -211,7 +219,7 @@ function update() {
             :key="route.fullPath"
             :id="id"
             :medical="part === 'medical'" />
-          <KeepAlive :max="1"
+          <KeepAlive :key="s.pet.id" :max="1"
             ><HomePanel v-if="path === '/'" /><SummaryPanel
               v-else-if="part === 'vet-visit'"
               :key="route.fullPath" /><JournalPanel
