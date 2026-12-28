@@ -1,14 +1,22 @@
-import { related, sourceDay, type Episode, type EventRow } from "./model";
+import {
+  orderTime as time,
+  related,
+  sourceDay,
+  type Episode,
+  type EventRow,
+} from "./model";
 import { suggest, abstain } from "./suggest";
 
+import { episodeName, purpose } from "./care";
 const span = 72 * 3600000;
-const time = (e: EventRow) => Date.parse(e.occurredAt);
+
 function topic(e: EventRow) {
   if (e.category === "symptom") {
     const k = e.details.symptomType;
     return k === "other" || k === "movement" ? undefined : k;
   }
   if (e.category !== "medical_visit") return;
+  if (purpose(e.details.reason)) return;
   const text = [e.details.reason, e.details.observedSymptoms]
     .filter(Boolean)
     .join(" ");
@@ -24,17 +32,31 @@ export function groupEpisodes(
   manual: Episode[],
   separate: string[],
   label: (key: string) => string,
+  includeVisits = false,
 ) {
   const excluded = new Set([
     ...separate,
     ...manual.flatMap((a) => a.relatedEventIds),
   ]);
+  const byDay = new Map<string, EventRow[]>();
+  const dayKey = (e: EventRow) => e.petId + "|" + sourceDay(e);
+  for (const e of rows)
+    if (e.category === "medical_visit") {
+      const key = dayKey(e);
+      byDay.set(key, [...(byDay.get(key) ?? []), e]);
+    }
+  function autoVisit(e: EventRow) {
+    if (e.category !== "weight" || related(e).length) return;
+    const visits = byDay.get(dayKey(e));
+    if (visits?.length === 1 && !excluded.has(visits[0]!.id)) return visits[0];
+  }
   const events = rows
     .filter(
       (e) =>
         !excluded.has(e.id) &&
         (e.category === "symptom" ||
           e.category === "medical_visit" ||
+          !!autoVisit(e) ||
           related(e).length === 1),
     )
     .sort((a, b) => time(a) - time(b) || a.id.localeCompare(b.id));
@@ -48,7 +70,8 @@ export function groupEpisodes(
     return key;
   }
   for (const e of events) {
-    for (const id of related(e)) {
+    const same = autoVisit(e);
+    for (const id of same ? [same.id] : related(e)) {
       if (byId.get(id)?.petId !== e.petId) continue;
       const a = root(e.id),
         b = root(id);
@@ -73,7 +96,10 @@ export function groupEpisodes(
         )
         .map(topic),
     );
-    const key = topics.size === 1 ? [...topics][0] : undefined;
+    const key =
+      topics.size === 1 && items.every((e) => e.occurredAt.length > 10)
+        ? [...topics][0]
+        : undefined;
     const index = first.petId + ":" + key;
     const prev = key && recent.get(index);
     if (prev && time(items.at(-1)!) - time(prev.items[0]!) <= span) {
@@ -91,16 +117,28 @@ export function groupEpisodes(
     { episode: Episode; titleKey: string; reason: string }
   >();
   for (const { items, key, matched } of groups) {
-    if (items.length < 2) continue;
+    if (
+      items.length < 2 &&
+      !(includeVisits && items[0]?.category === "medical_visit")
+    )
+      continue;
+    const name = episodeName(items, key);
     const first = items[0]!,
       id = "auto-" + first.id;
     result.set(id, {
-      titleKey: key,
-      reason: matched ? "matchedGroup" : "linkedGroup",
+      titleKey: name.text ? "" : name.key || key,
+      reason:
+        items.length === 1
+          ? "singleVisit"
+          : items.some(autoVisit)
+            ? "sameDayWeight"
+            : matched
+              ? "matchedGroup"
+              : "linkedGroup",
       episode: {
         id,
         petId: first.petId,
-        title: label(key),
+        title: name.text || label(name.key || key),
         description: "",
         ownerNotes: "",
         status: "ongoing",

@@ -9,22 +9,86 @@ import {
 } from "../../domain/suggest";
 import { assets, modelCache } from "../../infrastructure/modelAssets";
 import SemanticWorker from "../../infrastructure/semantic.worker?worker";
+import { Mic } from "@lucide/vue";
+const props = defineProps<{ home?: boolean }>();
 const notes = defineModel<string>({ required: true });
-const emit = defineEmits<{ review: [value?: ReturnType<typeof suggest>] }>();
+import { careInfo } from "../../domain/care";
+const care = computed(() => {
+  const info = careInfo(notes.value);
+  return info.visit || info.onlyMedication;
+});
+const emit = defineEmits<{
+  care: [];
+  semantic: [intent?: Intent];
+  review: [value?: ReturnType<typeof suggest>];
+}>();
 const s = useHealth(),
   { tr, t } = s;
+import { useDictation } from "../dictation";
+import { uncertain } from "../../domain/observationText";
+import { clauses, drafts, measurements } from "../../domain/diary";
+const message = ref("");
+const { voice, stop: stopVoice } = useDictation(
+  computed(() => s.lang === "en"),
+  tr,
+  message,
+  (v) => {
+    if (s.busy) return;
+    if (v && notes.value.length + v.length < 3000)
+      notes.value = [notes.value, v].filter(Boolean).join(" ");
+    else
+      message.value = tr(
+        "請改用文字，並確認長度。",
+        "Check length and type instead.",
+      );
+  },
+);
+const multiple = computed(() => {
+  const parts = clauses(notes.value);
+  return (
+    parts.length > 1 &&
+    new Set(
+      drafts(parts, new Date().toISOString().slice(0, 16))
+        .map((d) => d.kind)
+        .filter((k) => k !== "unknown"),
+    ).size > 1
+  );
+});
 const state = ref<"off" | "loading" | "ready" | "failed">("off");
 const status = ref<"idle" | "waiting" | "fallback" | "done">("idle");
 const model = ref("");
 const index = ref(s.lang === "en" ? 3 : 0);
 const cloud = ref<Intent | "unknown">();
 const local = ref<Intent>();
+watch(local, (intent) => emit("semantic", intent));
+watch(
+  () => s.busy,
+  (locked) => {
+    if (locked) {
+      stopVoice();
+      message.value = "";
+    }
+  },
+);
 const result = computed(() => {
-  if (!notes.value.trim() || abstain(notes.value) || cloud.value === "unknown")
+  if (
+    multiple.value ||
+    !notes.value.trim() ||
+    abstain(notes.value) ||
+    cloud.value === "unknown"
+  )
     return;
   return cloud.value
     ? suggestion(cloud.value)
     : suggest(notes.value, local.value);
+});
+const prefill = computed(() => {
+  const kind = result.value?.intent;
+  if (!kind) return "";
+  const { amount, count, unit } = measurements(notes.value, kind);
+  if (amount) return amount + " " + t(unit);
+  if (count) return count + tr(" 次", count === "1" ? " time" : " times");
+  return "";
 });
 let worker: Worker | undefined,
   serial = 0,
@@ -66,7 +130,7 @@ async function removeModel(failed = false) {
 function start() {
   if (worker) return;
   state.value = "loading";
-  const fail = () => removeModel(true);
+  const fail = () => (props.home ? stop() : removeModel(true));
   try {
     worker = new SemanticWorker();
     timeout = setTimeout(fail, 180000);
@@ -149,7 +213,39 @@ async function runDemo() {
 }
 </script>
 <template>
-  <section class="panel mb-5">
+  <section v-if="home" class="home-input">
+    <div class="between">
+      <label for="home-note"
+        >{{ tr("一句話記錄", "Quick note") }} · {{ s.pet?.name }}</label
+      >
+      <button type="button" class="outline" :disabled="s.busy" @click="voice">
+        <Mic :size="17" />{{ tr("口述", "Dictate") }}
+      </button>
+    </div>
+    <textarea
+      id="home-note"
+      v-model="notes"
+      rows="2"
+      maxlength="3000"
+      :readonly="s.busy"
+      autocomplete="off"
+      spellcheck="false"
+      :placeholder="
+        tr(
+          '例如：喝水 30 ml，咳嗽兩次',
+          'Example: Drank 30 ml and coughed twice',
+        )
+      "
+    />
+    <small role="status">{{
+      message ||
+      tr(
+        "在裝置上整理，確認後才儲存。",
+        "Processed on this device. Save after review.",
+      )
+    }}</small>
+  </section>
+  <section v-else class="panel mb-5">
     <label
       >{{ tr("一句話記錄", "Quick note") }}
       <textarea
@@ -168,12 +264,29 @@ async function runDemo() {
     <p>
       {{
         tr(
-          "原文留在本機。請核對分類、時間和數量。",
-          "Original text stays on this device. Check the category, time and quantities.",
+          "在裝置上辨識。儲存前請核對分類、時間和數量。",
+          "Recognized on your device. Check the category, time and amounts before saving.",
         )
       }}
     </p>
+    <button class="outline" type="button" @click="voice">
+      {{ tr("裝置端口述", "Dictate on device") }}
+    </button>
+    <p role="status">{{ message }}</p>
     <div aria-live="polite">
+      <p v-if="multiple && !care">
+        {{
+          tr("有多個事件，請分筆核對。", "Review multiple events separately.")
+        }}
+      </p>
+      <p v-if="uncertain(notes)">
+        {{
+          tr(
+            "語氣不確定，請保留原文並核對。",
+            "Uncertain wording. Keep and verify the original.",
+          )
+        }}
+      </p>
       <p v-if="status === 'waiting'">
         {{
           tr(
@@ -190,23 +303,31 @@ async function runDemo() {
           )
         }}
       </p>
-      <template v-if="notes.trim() && status !== 'waiting'">
+      <template v-if="!care && notes.trim() && status !== 'waiting'">
         <p v-if="result">
           <strong
             >{{ tr("建議分類", "Suggested category") }} ·
             {{ t(result.intent) }}</strong
+          ><span v-if="prefill">
+            · {{ tr("待核對", "Check") }} {{ prefill }}</span
           ><br />
-          <small
-            >{{
-              model ||
-              (local ? "MiniLM" : tr("本機字詞比對", "Local word matching"))
-            }}
-            <template v-if="result.matches.length">
-              · {{ result.matches.join(" · ") }}</template
-            ></small
-          >
+          <small>
+            <span v-if="model">{{ model }}</span>
+            <template v-else>
+              <span v-if="result.matches.length || !local">{{
+                tr("本機字詞比對", "Local word matching")
+              }}</span>
+              <template v-if="result.matches.length">
+                · {{ result.matches.join(" · ") }}</template
+              >
+              <template v-if="local === result.intent"
+                ><template v-if="result.matches.length"> · </template
+                ><span>MiniLM</span></template
+              >
+            </template>
+          </small>
         </p>
-        <p v-else>
+        <p v-else-if="!multiple && !uncertain(notes)">
           {{ model }}
           {{
             tr(
@@ -218,8 +339,11 @@ async function runDemo() {
       </template>
     </div>
     <div v-if="notes.trim()" class="actions">
+      <button v-if="care" type="button" class="primary" @click="emit('care')">
+        {{ tr("整理就醫與用藥", "Review visit and meds") }}
+      </button>
       <button
-        v-if="result && status !== 'waiting'"
+        v-else-if="result && status !== 'waiting'"
         type="button"
         class="primary"
         @click="emit('review', result)"
@@ -305,6 +429,22 @@ async function runDemo() {
   </section>
 </template>
 <style scoped>
+.home-input textarea {
+  min-height: 78px;
+  margin: 10px 0 2px;
+}
+.home-input label {
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.home-input button {
+  flex-shrink: 0;
+}
+.home-input small {
+  color: var(--muted);
+}
+
 .assist {
   border-top: 1px solid var(--line);
   padding-top: 12px;

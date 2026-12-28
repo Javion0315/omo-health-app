@@ -12,12 +12,13 @@ export function pixelsForClip(rgba: Uint8ClampedArray) {
   }
   return tensor;
 }
-export function matchAppearance(
+export type Appearance = { look: Look; candidate?: Look };
+export function rankAppearance(
   embedding: Float32Array,
   refs: Reference[],
-): Look {
+): Appearance {
   const norm = Math.hypot(...embedding);
-  if (!norm) return "other";
+  if (!norm) return { look: "other" };
   const scores = new Map<Look, number>();
   for (const { label, values } of refs) {
     if (values.length !== embedding.length) continue;
@@ -25,7 +26,30 @@ export function matchAppearance(
     if (score > (scores.get(label) ?? -Infinity)) scores.set(label, score);
   }
   const [first, next] = [...scores].sort((a, b) => b[1] - a[1]);
-  if (!first || !next || first[1] < 0.2 || first[1] - next[1] < 0.012)
-    return "other";
-  return first[0];
+  if (!first || !next || first[1] < 0.2 || first[0] === "other")
+    return { look: "other" };
+  if (first[1] - next[1] < 0.012) return { look: "other", candidate: first[0] };
+  return { look: first[0] };
+}
+
+export function matchAppearance(
+  embedding: Float32Array,
+  refs: Reference[],
+): Look {
+  return rankAppearance(embedding, refs).look;
+}
+
+// Only revisit an ambiguous positive lead. Both closer views must pass
+// the original thresholds independently and agree with the initial lead.
+export async function reviewAppearance(
+  read: (scale: number) => Promise<Appearance | undefined>,
+) {
+  const initial = await read(1);
+  if (!initial?.candidate) return initial;
+  for (const scale of [2 / 3, 1 / 2]) {
+    const closer = await read(scale);
+    if (!closer) return;
+    if (closer.look !== initial.candidate) return initial;
+  }
+  return { look: initial.candidate, zoomed: true };
 }

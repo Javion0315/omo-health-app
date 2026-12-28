@@ -1,3 +1,4 @@
+import { negative, uncertain, emesis } from "./observationText";
 // One-nearest-neighbour text classifier over synthetic examples only.
 const examples = {
   vomit: [
@@ -107,14 +108,7 @@ const norm = (terms: Set<string>) =>
   Math.sqrt([...terms].reduce((sum, x) => sum + weight(x), 0));
 
 export function abstain(input: string) {
-  // Abstain on common negations. Never infer time, counts, quantities or a diagnosis.
-  if (
-    /沒|無|不|未|否認|並非|\b(no|never|not|without|denies|none)\b|n['’]t/i.test(
-      input.normalize("NFKC").replace(/沒多久|不久|不成形/g, ""),
-    )
-  )
-    return true;
-  return false;
+  return negative(input) || uncertain(input);
 }
 function lexical(input: string) {
   if (abstain(input)) return;
@@ -143,8 +137,55 @@ function lexical(input: string) {
     return "ambiguous";
   return suggestion(first.intent, first.matches);
 }
+// Prefer explicit observations over a conflicting nearest neighbour.
+// Only match the action, not the presence of an object such as a bowl.
+const actions: [Intent, RegExp][] = [
+  ["vomit", emesis],
+  ["cough", /咳嗽|咳了|咳個不停|一直咳|\bcough(?:ed|s|ing)?\b/i],
+  ["sneeze", /噴嚏|哈[啾秋]|\b(?:achoo+s?|sneez(?:e[ds]?|ing))\b/i],
+  [
+    "urine",
+    /尿塊|尿團|尿了|尿尿|小便|排尿|\b(?:peed|peeing|urinated|urinating|urine clumps?)\b/i,
+  ],
+  ["stool", /便便|排便|大便|\b(?:poop(?:ed|ing)?|stools?|bowel movement)\b/i],
+  [
+    "diarrhea",
+    /拉肚子|腹瀉|稀便|水便|(?:poop|stool).{0,15}water|便便.{0,8}稀|\b(?:diarrh(?:ea|oea)|(?:loose|watery) stools?)\b/i,
+  ],
+  [
+    "hydration",
+    /喝水|喝了|飲水量|喝完水|\b(?:drank|drinking water|sipp(?:ed|ing).{0,25}(?:water|fountain)|drained.{0,15}water (?:bowl|dish))\b/i,
+  ],
+  [
+    "feeding",
+    /吃光|吃了|吃掉|吃完|餵食|\b(?:ate|devoured|polished off|finished (?:the |her |his )?(?:food|kibble|dinner))\b/i,
+  ],
+  [
+    "weight",
+    /體重|秤重|上秤|\b(?:weigh(?:ed|s|ing|t)|(?:grams?|kg|pounds?) on (?:the )?scale)\b/i,
+  ],
+  [
+    "behavior",
+    /躲起來|追玩具|跑來跑去|活動量|\b(?:hiding|chased (?:his |her )?toys?|hid under)\b/i,
+  ],
+];
 export function suggest(input: string, semantic?: Intent) {
   if (abstain(input)) return;
+  const normalized = input.normalize("NFKC");
+  const signals = new Map<Intent, string>();
+  for (const [intent, re] of actions) {
+    const match = normalized.match(re);
+    if (match) signals.set(intent, match[0]);
+  }
+  if (signals.has("stool") && /便便.{0,6}水水/.test(normalized)) return;
+  if (signals.has("diarrhea")) signals.delete("stool");
+  if (
+    signals.has("vomit") &&
+    /吃完.{0,24}(?:吐|嘔)|吃了.{0,10}就吐/.test(normalized)
+  )
+    signals.delete("feeding");
+  if (signals.size > 1) return;
+  for (const [intent, word] of signals) return suggestion(intent, [word]);
   const match = lexical(input);
   if (match === "ambiguous") return;
   if (!semantic || input.trim().length < 4) return match;

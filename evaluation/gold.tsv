@@ -1,0 +1,101 @@
+group	intents	count	sequence	zh	en
+plain	vomit	1	-	早餐後吐了一次	He vomited once after breakfast.
+plain	feeding	-	-	晚上吃了罐頭	She ate wet food at night.
+plain	hydration	-	-	剛剛喝了水	He drank water just now.
+plain	sneeze	-	-	今天一直打噴嚏	She kept sneezing today.
+plain	cough	-	-	早上有咳嗽	He was coughing this morning.
+plain	diarrhea	-	-	半夜拉肚子	She had diarrhea overnight.
+plain	weight	-	-	剛量體重四公斤	He weighed 4 kg today.
+plain	urine	-	-	清晨尿尿了	She urinated at dawn.
+plain	stool	-	-	晚餐後有大便	He pooped after dinner.
+plain	behavior	-	-	躲起來睡覺	She is hiding under the bed.
+plain	vomit	2	-	午餐後吐了兩次	He threw up twice after lunch.
+plain	feeding	-	-	今天吃完乾糧	She finished kibble today.
+plain	hydration	-	-	今天喝水量變多	Water intake went up today.
+plain	sneeze	-	-	早上打了三個噴嚏	He sneezed three times this morning.
+plain	cough	-	-	剛才咳了兩聲	She coughed twice just now.
+plain	diarrhea	-	-	今天有稀便	He had loose stools today.
+plain	weight	-	-	記錄體重4.6公斤	Body weight is 4.6 kg.
+plain	urine	-	-	有去小便	He peed this afternoon.
+plain	stool	-	-	便便有點硬	Her stool was hard.
+plain	behavior	-	-	活動量大增	He was playful all day.
+plain	vomit	3	-	晚餐後吐了3次	She vomited 3 times after dinner.
+plain	feeding	-	-	把飼料吃光了	He ate all his dry food.
+plain	hydration	-	-	下午喝了水	She drank water this afternoon.
+plain	sneeze	-	-	半夜有打噴嚏	Sneezing woke him up.
+plain	vomit	4	-	昨晚嘔吐四次	He vomited four times last night.
+casual	vomit	-	-	剛吃下去又全吐回來了	Her dinner came right back up.
+casual	feeding	-	-	碗裡的肉泥被牠舔光了	She polished off her pâté.
+casual	hydration	-	-	一直跑去舔水喝	He kept sipping from his fountain.
+casual	sneeze	-	-	連著哈啾了好幾聲	Several achoos in a row.
+casual	cough	-	-	一直發出咳咳的聲音	She keeps making a coughing sound.
+casual	diarrhea	-	-	便便整個稀稀水水的	His poop was watery.
+casual	weight	-	-	站上磅秤是五公斤	The scale read five kilos today.
+casual	urine	-	-	砂盆多了兩團尿塊	Found two fresh pee clumps.
+casual	stool	-	-	砂盆裡有新鮮的便便	Fresh poop in the litter box.
+casual	behavior	-	-	這兩天都窩在床底	She spends all day under the bed.
+casual	vomit	-	-	罐罐全嘔出來了	He brought his supper back up.
+casual	feeding	-	-	半碗飯被牠一掃而空	Half a bowl devoured.
+casual	hydration	-	-	把水盤裡的水喝光了	She drained her water dish.
+casual	sneeze	-	-	一聞灰塵就哈啾	Dust makes her sneeze.
+casual	cough	-	-	咳個不停	He keeps hacking and coughing.
+casual	diarrhea	-	-	拉出來像水一樣	Her stool came out like water.
+casual	weight	-	-	今天上秤瘦了兩百克	Down two hundred grams on the scale.
+casual	urine	-	-	在墊子上尿了一泡	She took a pee on the mat.
+casual	stool	-	-	今天終於解便了	He finally had a bowel movement.
+casual	behavior	-	-	整晚跑來跑去追玩具	She chased toys all night.
+negative	-	-	-	今天沒有吐	No vomiting today.
+negative	-	-	-	並未打噴嚏	He did not sneeze.
+negative	-	-	-	已經不咳嗽了	No more coughing.
+negative	-	-	-	沒有拉肚子	She has no diarrhea.
+negative	-	-	-	今天沒有量體重	Not weighed today.
+negative	-	-	-	沒有看牠喝水	I did not see her drinking water.
+negative	-	-	-	還沒吃罐頭	He has not eaten wet food yet.
+negative	-	-	-	沒看到尿尿	No urination observed.
+negative	-	-	-	沒有排便	No bowel movement.
+negative	-	-	-	沒有躲起來	She was not hiding.
+negative	-	-	-	牠沒再嘔吐	He hasn't thrown up again.
+negative	-	-	-	今天無嘔吐情形	Vomiting is absent today.
+negative	-	-	-	沒有再出現稀便	She had no more loose stools.
+negative	-	-	-	昨天沒吐過	He never vomited yesterday.
+negative	-	-	-	不曾打噴嚏	No sneezing so far.
+uncertain	?	-	-	可能吐了兩次	She may have vomited twice.
+uncertain	?	-	-	好像有咳嗽	I think he coughed.
+uncertain	?	-	-	不確定是不是拉肚子	Unsure whether that was diarrhea.
+uncertain	?	-	-	似乎打了噴嚏	Perhaps she sneezed.
+uncertain	?	-	-	大概喝了水吧	He probably drank water.
+uncertain	?	-	-	不知道有沒有吐	I don't know if she threw up.
+uncertain	?	-	-	疑似有排尿	He might have urinated.
+uncertain	?	-	-	也許吃了乾糧	Maybe she ate dry food.
+uncertain	?	-	-	好像有大便	I think he pooped.
+uncertain	?	-	-	那是嘔吐嗎？	Did she vomit?
+multi	feeding,vomit	1	-	吃了罐頭，然後吐了一次	She ate wet food and then vomited once.
+multi	hydration,urine	-	-	喝了水，然後尿尿	He drank water and peed.
+multi	sneeze,cough	-	-	打噴嚏，接著咳嗽	She sneezed and then coughed.
+multi	weight,feeding	-	-	量體重後，吃完乾糧	He was weighed and finished kibble.
+multi	vomit,diarrhea	2	-	吐了兩次，然後拉肚子	She vomited twice and had diarrhea.
+multi	urine,stool	-	-	先小便再大便	He peed then pooped.
+multi	feeding,hydration	-	-	吃了罐頭也喝了水	She ate wet food and drank water.
+multi	behavior,sneeze	-	-	躲起來後打了噴嚏	He was hiding and sneezed.
+multi	cough,vomit	1	-	咳嗽之後吐了一次	He coughed then vomited once.
+multi	stool,hydration	-	-	排便後去喝水	She had a bowel movement then drank water.
+sequence	vomit	5	2F3L	吐了五次，前兩次是未消化食物，後三次是液體	Vomited five times, first two undigested food, last three liquid.
+sequence	vomit	3	1F2L	嘔吐三次，第一次是食物，接著兩次都是汁	Threw up three times, first time food, then twice liquid.
+sequence	vomit	4	2L2F	吐四次，前兩次液體，後兩次食物	Vomited four times, first two liquid, last two food.
+sequence	vomit	2	1F1L	吐兩次，先吐一次食物，再吐一次液體	Vomited twice, first once food, then once liquid.
+sequence	vomit	6	3F3L	吐了6次，前3次是食物，後3次是水	Vomited 6 times, first 3 food, last 3 water.
+sequence	vomit	5	3L2F	共吐五次，先三次液體，再兩次食物	Five vomiting episodes, first three liquid, then two food.
+sequence	vomit	4	1F3L	吐了四次，先一次未消化的飼料，接著三次液體	Vomited four times, first one undigested kibble, then three liquid.
+sequence	vomit	3	2F1L	前兩次吐食物，後一次吐水	First two vomits were food, last one was water.
+sequence	vomit	7	4F3L	吐七次，前四次是乾糧，後三次是汁	Vomited seven times, first four kibble, last three liquid.
+sequence	vomit	5	2F3L	先吐兩次沒消化的食物，後來又吐三次液體	First vomited twice with undigested food, then three times with liquid.
+sequence	vomit	3	1L2F	吐3次，第一次液體，剩下2次飼料	Vomited 3 times, first liquid, remaining two kibble.
+sequence	vomit	4	2F2L	前面兩次是食物，後面兩次是汁，一共吐四次	First two food and last two liquid, four vomits in total.
+sequence	vomit	5	1F4L	嘔吐五次，第一次吐出罐頭，接下來四次是液體	Vomited five times, first wet food, followed by four liquid.
+sequence	vomit	6	2L4F	總共吐了六次，前兩次是水，之後四次是飼料	Six vomiting episodes, first two water, then four kibble.
+sequence	vomit	3	2F1L	吐了3次，頭兩次食物，最後一次液體	Three vomits, first two food, final one liquid.
+conflict	!	-	-	吐了五次，前兩次食物，後兩次液體	Vomited five times, first two food, last two liquid.
+conflict	!	-	-	吐了三次，前兩次食物，後三次液體	Vomited three times, first two food, last three liquid.
+conflict	!	-	-	吐了兩次，前一次食物，後兩次水	Vomited twice, first one food, last two water.
+conflict	!	-	-	吐了六次，前兩次水，後三次食物	Vomited six times, first two water, last three food.
+conflict	!	-	-	吐了四次，前一次食物，後兩次汁	Vomited four times, first one food, last two liquid.

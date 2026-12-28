@@ -1,3 +1,22 @@
+import { translationMemory } from "../domain/medicationMemory";
+import {
+  mergeDuplicates,
+  findDuplicates,
+  type Duplicate,
+} from "../domain/duplicates";
+import { translationKey, now, type TranslationEntry } from "../domain/model";
+import type { FileRow } from "../domain/model";
+import { publicTrial } from "../infrastructure/publicTrial";
+import { parseVisitNote } from "../domain/visitNote";
+import {
+  trialCards,
+  trial,
+  cloud,
+  cloudAction,
+  syncCloud,
+} from "../infrastructure/cloud";
+import type { HomeFile } from "../domain/homeFiles";
+import { homeEntries, type HomeDraft } from "../domain/homeEntry";
 import { entry, type Draft } from "../domain/diary";
 import demoData from "../domain/demo.json";
 import type { Intent } from "../domain/suggest";
@@ -29,7 +48,7 @@ export const icons = {
   medical_visit: Stethoscope,
   other: NotebookPen,
 };
-export const repo = new Local();
+export const repo = new Local(trial);
 export const link = (e: EventRow) =>
   (e.category === "medical_visit" ? "/medical/" : "/records/") + e.id;
 export const useHealth = defineStore("health", () => {
@@ -78,13 +97,17 @@ export const useHealth = defineStore("health", () => {
   });
   const files = (id: string) => fileIndex.value.get(id) || [];
   const date = (e: EventRow, time = true) =>
-    new Intl.DateTimeFormat(lang.value, {
-      timeZone: e.timezone,
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      ...(time ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : {}),
-    }).format(new Date(e.occurredAt));
+    e.occurredAt.length === 10
+      ? e.occurredAt
+      : new Intl.DateTimeFormat(lang.value, {
+          timeZone: e.timezone,
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+          ...(time
+            ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
+            : {}),
+        }).format(new Date(e.occurredAt));
   let timer: ReturnType<typeof setTimeout>;
   function flash(k: string) {
     notice.value = k;
@@ -96,8 +119,9 @@ export const useHealth = defineStore("health", () => {
     busy.value = true;
     error.value = "";
     try {
-      await fn();
+      if ((await fn()) === false) return;
       data.value = await repo.read();
+      if (cloud) void syncCloud();
       ready.value = true;
       if (path) {
         creating.value = false;
@@ -118,6 +142,20 @@ export const useHealth = defineStore("health", () => {
       busy.value = false;
     }
   }
+  const missingStatus = ref(new Set<string>());
+  const originals = shallowRef(new Map<string, string>());
+  const openTrial = () =>
+    run(async () => {
+      if (!repo.trial) throw Error("invalid");
+      const snapshot = await trialCards();
+      const current = publicTrial(snapshot.cards, snapshot.profiles);
+      originals.value = current.originals;
+      missingStatus.value = current.missingStatus;
+      const d = current.data;
+      if (new URLSearchParams(location.search).get("lang") === "en")
+        d.settings.locale = "en";
+      await repo.replace(d);
+    }, "/");
   const start = (reset = false) =>
     run(async () => {
       const d = structuredClone(data.value);
@@ -132,7 +170,7 @@ export const useHealth = defineStore("health", () => {
     return rows.value.filter((e) => ids.has(e.id)).map((e) => e.id);
   });
   const automatic = computed(() =>
-    groupEpisodes(rows.value, manual.value, separate.value, t),
+    groupEpisodes(rows.value, manual.value, separate.value, t, true),
   );
   const episodes = computed(() => {
     const dates = new Map(rows.value.map((e) => [e.id, e.occurredAt]));
@@ -149,6 +187,41 @@ export const useHealth = defineStore("health", () => {
       .sort((a, b) => b.date.localeCompare(a.date))
       .map((x) => x.a);
   });
+  function updateTranslations(
+    petId: string,
+    entries: TranslationEntry[],
+    forget?: string,
+  ) {
+    if (
+      trial ||
+      !pet.value ||
+      pet.value.isDemo ||
+      pet.value.id !== petId ||
+      busy.value
+    )
+      return;
+    return run(
+      () =>
+        repo.change((d) => {
+          const target = d.pets.find((p) => p.id === petId && !p.isDemo);
+          if (!target || d.settings.demoMode) throw Error("stale");
+          const map = translationMemory(
+            target.translations ?? [],
+            d.events.filter((e) => e.petId === petId),
+          );
+          if (forget) map.delete(forget);
+          for (const item of entries) map.set(translationKey(item), item);
+          const next = [...map.values()];
+          if (next.length > 500 || JSON.stringify(next).length > 250000)
+            throw Error("limit");
+          if (next.length) target.translations = next;
+          else delete target.translations;
+          target.updatedAt = now();
+        }),
+      undefined,
+      "saved",
+    );
+  }
   function resetGrouping() {
     const ids = new Set(separate.value);
     return run(
@@ -159,6 +232,142 @@ export const useHealth = defineStore("health", () => {
             (id) => !ids.has(id),
           );
         }),
+      undefined,
+      "saved",
+    );
+  }
+  type Choice = "reuse" | "cancel" | "new" | "all";
+  const review = shallowRef<{
+    hits: Duplicate[];
+    count: number;
+    canSkip: boolean;
+    canReuse: boolean;
+    editing: boolean;
+    resolve: (c: Choice) => void;
+  }>();
+  async function checkEntries(
+    groups: EventRow[][],
+    attached: FileRow[],
+    editing = false,
+  ) {
+    const hits = await findDuplicates(
+      groups,
+      data.value.events,
+      data.value.files,
+      attached,
+    );
+    if (!hits.length) return { groups };
+    const canReuse = groups.length === 1 && hits[0]?.reusable === true;
+    const canSkip = hits.length < groups.length && hits.every((h) => h.exact);
+    const choice = await new Promise<Choice>((resolve) => {
+      review.value = {
+        hits,
+        count: groups.length,
+        canSkip,
+        canReuse,
+        editing,
+        resolve,
+      };
+    });
+    review.value = undefined;
+    if (choice === "reuse" && canReuse) {
+      const hit = hits[0]!;
+      return { groups, reuse: [hit.match.id, hit.row.id] };
+    }
+    if (choice === "all") return { groups };
+    if (choice === "new" && canSkip)
+      return {
+        groups: groups.filter((_, i) => !hits.some((h) => h.index === i)),
+      };
+    return { groups: [] };
+  }
+  async function saveRecord(
+    row: EventRow,
+    attached: FileRow[],
+    episode: string | undefined,
+    companions: EventRow[],
+    done: () => void,
+    path?: string,
+  ) {
+    let saved = false;
+    await run(
+      async () => {
+        const selected = await checkEntries(
+          [[row, ...companions]],
+          attached,
+          data.value.events.some((e) => e.id === row.id),
+        );
+        if (!selected.groups.length) return false;
+        await repo.save(row, attached, episode, companions, selected.reuse);
+        done();
+        saved = true;
+      },
+      path,
+      "saved",
+    );
+    return saved && !error.value;
+  }
+  async function mergeHistory(ids: string[], petId: string) {
+    const before = data.value;
+    if (busy.value || pet.value?.id !== petId) return;
+    await run(() => repo.change((d) => mergeDuplicates(d, petId, ids)));
+    if (error.value || before === data.value) return;
+    const after = data.value;
+    return async () => {
+      if (busy.value || after !== data.value || pet.value?.id !== petId) {
+        error.value = "stale";
+        return false;
+      }
+      await run(() =>
+        repo.change((d) => {
+          d.events = before.events;
+          d.files = before.files;
+          d.episodes = before.episodes;
+          d.settings.preferences.separateEventIds =
+            before.settings.preferences.separateEventIds;
+        }),
+      );
+      return !error.value;
+    };
+  }
+  function saveHome(
+    items: HomeDraft[],
+    files: HomeFile[],
+    tz: string,
+    petId: string,
+    done: () => void,
+  ) {
+    return run(
+      async () => {
+        const p = pet.value;
+        if (!p || p.id !== petId || !items.length || items.length > 10)
+          throw Error("invalid");
+        if (files.length > 10) throw Error("limit");
+        const groups = items.map((item, i) =>
+          homeEntries(
+            item,
+            p,
+            tz,
+            files.some((a) => a.target === i),
+          ),
+        );
+        const attached = files.map(({ target, file }) => {
+          const row = groups[target]?.[0];
+          if (!row || file.isDemo !== p.isDemo) throw Error("invalid");
+          return { ...file, eventId: row.id };
+        });
+        const checked = await checkEntries(groups, attached);
+        const selected = checked.groups.flat();
+        if (!selected.length) return false;
+        await repo.change((d) => {
+          d.events.push(...selected);
+          if (checked.reuse) mergeDuplicates(d, p.id, checked.reuse);
+          d.files.push(
+            ...attached.filter((f) => selected.some((e) => e.id === f.eventId)),
+          );
+        });
+        done();
+      },
       undefined,
       "saved",
     );
@@ -174,7 +383,13 @@ export const useHealth = defineStore("health", () => {
         const p = pet.value;
         if (!p || p.id !== petId || !items.length || items.length > 10)
           throw Error("invalid");
-        const additions = items.map((item) => entry(item, p, tz));
+        const additions = (
+          await checkEntries(
+            items.map((item) => [entry(item, p, tz)]),
+            [],
+          )
+        ).groups.flat();
+        if (!additions.length) return false;
         await repo.change((d) => {
           d.events.push(...additions);
         });
@@ -183,28 +398,6 @@ export const useHealth = defineStore("health", () => {
       "/timeline?view=all",
       "saved",
     );
-  }
-  async function classifyGroups(groups: number[][], signal: AbortSignal) {
-    if (pet.value?.isDemo || !navigator.onLine) throw Error();
-    const res = await fetch("/api/organize", {
-      method: "POST",
-      cache: "no-store",
-      redirect: "error",
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-      headers: { "Content-Type": "application/json", "x-omo-consent": "once" },
-      body: JSON.stringify(groups),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
-    });
-    if (!res.ok) throw Error();
-    const { model, intents } = await res.json();
-    if (
-      !demoData.models.includes(model) ||
-      !Array.isArray(intents) ||
-      intents.length !== groups.length
-    )
-      throw Error();
-    return { model: String(model), intents: intents.map(String) };
   }
   async function demoIntent(index: number, signal: AbortSignal) {
     if (
@@ -258,8 +451,17 @@ export const useHealth = defineStore("health", () => {
     automatic,
     separate,
     resetGrouping,
+    updateTranslations,
+    missingStatus,
+    originals,
+    openTrial,
+    parseVisitNote,
+    review,
+    saveRecord,
+    mergeHistory,
+    saveHome,
     saveBatch,
-    classifyGroups,
+
     demoIntent,
     saveEpisode,
     data,
@@ -280,4 +482,34 @@ export const useHealth = defineStore("health", () => {
     flash,
     title: (e: EventRow) => title(e, lang.value),
   };
+});
+import type { MemberView } from "../domain/member";
+export const useMembers = defineStore("members", {
+  state: (): MemberView => ({
+    user: "",
+    admin: false,
+    digest: "",
+    items: [],
+    samples: [],
+  }),
+  actions: {
+    async send(action: string, payload?: unknown) {
+      if (cloud) {
+        this.$patch(await cloudAction(action, payload));
+        return;
+      }
+      const response = await fetch("/member", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, payload }),
+      });
+      if (!response.ok) {
+        if (response.status === 401) this.$reset();
+        throw new Error(String(response.status));
+      }
+      const view: MemberView = await response.json();
+      this.$patch(view);
+    },
+  },
 });

@@ -1,8 +1,22 @@
-﻿import fs from "node:fs";
+import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+if (fs.existsSync(".env.cloud.local")) process.loadEnvFile(".env.cloud.local");
+const url = process.env.OMO_SUPABASE_URL?.replace(/\/$/, "");
+const key = process.env.OMO_SUPABASE_PUBLISHABLE_KEY;
+if (
+  (url || key) &&
+  (!url ||
+    !key ||
+    !/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url) ||
+    !/^sb_publishable_[\w-]{15,}$/.test(key))
+)
+  throw Error(
+    "Set a valid OMO_SUPABASE_URL and public sb_publishable_ key together",
+  );
+export const cloudConfig = url && key ? { url, key } : null;
 const scriptPath = fileURLToPath(import.meta.url);
 export const projectRoot = dirname(scriptPath);
 export const publicDir = resolve(projectRoot, ".output/public");
@@ -26,7 +40,9 @@ export function contentSecurityPolicy(html) {
   return (
     "default-src 'self'; script-src 'self' " +
     hashes.join(" ") +
-    "; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; worker-src 'self'"
+    "; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'" +
+    (cloudConfig ? " " + cloudConfig.url : "") +
+    "; worker-src 'self'"
   );
 }
 

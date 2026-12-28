@@ -1,8 +1,8 @@
 import VisionWorker from "./vision.worker?worker";
-import type { Look } from "../domain/vision";
+import type { Appearance } from "../domain/vision";
 let worker: Worker | undefined,
   serial = 0;
-const pending = new Map<number, (look?: Look) => void>();
+const pending = new Map<number, (look?: Appearance) => void>();
 function stop() {
   worker?.terminate();
   worker = undefined;
@@ -10,7 +10,7 @@ function stop() {
   pending.clear();
 }
 export function inspectFrame(rgba: Uint8ClampedArray, signal: AbortSignal) {
-  return new Promise<Look | undefined>((resolve) => {
+  return new Promise<Appearance | undefined>((resolve) => {
     if (signal.aborted) return resolve(undefined);
     if (!worker) {
       worker = new VisionWorker();
@@ -20,7 +20,7 @@ export function inspectFrame(rgba: Uint8ClampedArray, signal: AbortSignal) {
     const id = ++serial;
     const timer = setTimeout(stop, 120000);
     const abort = () => finish();
-    function finish(value?: Look) {
+    function finish(value?: Appearance) {
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       pending.delete(id);

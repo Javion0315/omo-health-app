@@ -1,1 +1,3 @@
 *.pdf binary
+# Preserve locked benchmark hashes across platforms.
+evaluation/*.tsv -text

@@ -1,0 +1,21 @@
+group	intents	count	sequence	zh	en
+casual	vomit	-	-	晚餐剛下肚又整個吐回來	Dinner came back up a few minutes later.
+casual	cough	-	-	睡醒連咳了好幾聲	A coughing fit after a nap.
+casual	sneeze	-	-	開窗後一直哈啾	He sneezes whenever the windows are open.
+casual	diarrhea	-	-	砂盆裡有一坨稀便	Loose stools in the tray this morning.
+casual	urine	-	-	剛清出三團尿塊	I scooped three clumps of pee.
+casual	stool	-	-	剛剛去砂盆大便了	Passed a firm stool this afternoon.
+casual	hydration	-	-	睡前跑去喝了幾口水	She had a few sips before bed.
+casual	weight	-	-	剛上秤是4.7公斤	Weighed in at 4.7 kg.
+casual	feeding	-	-	今天把肉泥吃光了	She licked the food bowl clean today.
+casual	behavior	-	-	平常很黏人，今天躲起來了	He hid under a chair all morning.
+casual	feeding	-	-	夜裡吃了半包濕食	Half a pouch of wet food eaten overnight.
+casual	hydration	-	-	起床喝水幾口就走了	She drank from the bathroom tap.
+negative	-	-	-	一整天都沒有再吐了	She hasn't vomited since breakfast.
+negative	-	-	-	今天沒看見新的尿塊	I didn't see any urine clumps.
+negative	-	-	-	並沒有咳嗽的情況	No coughing since last night.
+uncertain	?	-	-	我不確定剛才有沒有打噴嚏	Not sure whether that was a sneeze.
+uncertain	?	-	-	這是便便嗎？	Could that be poop?
+multi	hydration,cough	-	-	喝了水，然後一直咳	She drank water and then coughed.
+multi	weight,feeding	-	-	剛秤重，接著吃了乾糧	He was weighed and ate kibble afterwards.
+multi	sneeze,vomit	2	-	先打噴嚏，然後吐了兩次	He sneezed and then vomited twice.

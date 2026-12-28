@@ -1,6 +1,6 @@
 import { env, InferenceSession, Tensor } from "onnxruntime-web/wasm";
 import {
-  matchAppearance,
+  rankAppearance,
   pixelsForClip,
   type Reference,
 } from "../domain/vision";
@@ -52,7 +52,7 @@ async function load() {
   return async (rgba: Uint8ClampedArray) => {
     const tensor = new Tensor("float32", pixelsForClip(rgba), [1, 3, 224, 224]);
     const output = await session.run({ pixel_values: tensor });
-    return matchAppearance(output.image_embeds!.data as Float32Array, vectors);
+    return rankAppearance(output.image_embeds!.data as Float32Array, vectors);
   };
 }
 let ready: ReturnType<typeof load> | undefined;

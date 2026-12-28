@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { orderTime } from "../../domain/model";
 import { kg, sourceDay, today } from "../../domain/model";
 import { useHealth } from "../store";
 import { parseDate } from "@internationalized/date";
@@ -15,7 +16,7 @@ const points = computed(() => {
         (!days.value || (sourceDay(e) >= start && sourceDay(e) <= today())),
     )
     .reverse();
-  const times = rows.map((e) => Date.parse(e.occurredAt)),
+  const times = rows.map(orderTime),
     min = times[0] || 0,
     max = times.at(-1) || 0;
   const weights = rows.map(kg),

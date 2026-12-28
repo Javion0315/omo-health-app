@@ -21,10 +21,11 @@ test("journey, print, persistence, editing and deletion", async ({
       external.push(new URL(r.url()).origin);
   });
   await start(p);
-  await p.locator(".quick a").first().click();
+  await p.goto("/records/new?cat=symptom");
   if (!(await p.getByLabel("補充觀察").isVisible()))
     await p.getByText(/補充詳細資訊/).click();
-  await p.getByLabel("補充觀察").fill("Demo meal 42");
+  await p.getByLabel("補充觀察").fill("Vomited after Demo meal 42");
+  await expect(p.getByLabel("症狀類型")).toHaveValue("vomit");
   await file(p).setInputFiles("public/demo/photo.jpg");
   await expect(p.locator(".file img")).toBeVisible();
   await save(p);
@@ -246,7 +247,7 @@ test("quota error keeps form, retry works, no CSP violations", async ({
       violations.push(msg.text());
   });
   await start(p);
-  await p.locator(".quick a").first().click();
+  await p.goto("/records/new?cat=symptom");
   if (!(await p.getByLabel("補充觀察").isVisible()))
     await p.getByText(/補充詳細資訊/).click();
   await p.getByLabel("補充觀察").fill("Draft survives");
@@ -409,7 +410,8 @@ test("demo episodes, return from edit and retain calendar selection", async ({
   await expect(p.getByText(/體重與進食追蹤/)).toBeVisible();
   await expect(p.getByText(/嘔吐與食慾變化追蹤/)).toHaveCount(0);
   await p.goto("/records/new?cat=symptom");
-  await p.getByLabel("發生時間").fill("2025-05-04T12:00");
+  await p.getByLabel("發生日期").fill("2025-05-04");
+  await p.getByLabel("發生時間").fill("12:00");
   await p.getByLabel("外觀").fill("Test day");
   await save(p);
   await p.goto("/records/new?cat=symptom");
@@ -467,7 +469,7 @@ test("local quick note requires review and preserves the source", async ({
 }) => {
   await start(p);
   await p.locator("nav .new").click();
-  const note = p.getByLabel("一句話記錄");
+  const note = p.getByLabel("一句話記錄", { exact: true });
   await note.fill("沒有嘔吐");
   await expect(p.getByText("套用並核對")).toHaveCount(0);
   await note.fill("早餐後嘔吐兩次");
@@ -475,7 +477,7 @@ test("local quick note requires review and preserves the source", async ({
   await p.getByText("套用並核對").click();
   await expect(p.getByLabel("補充觀察")).toHaveValue("早餐後嘔吐兩次");
   await expect(p.locator("form select").first()).toHaveValue("symptom");
-  await expect(p.locator("form input[type=number]").first()).toHaveValue("");
+  await expect(p.locator("form input[type=number]").first()).toHaveValue("2");
   expect(p.url()).not.toContain("%E5");
   await save(p);
   await p.reload();
@@ -484,6 +486,30 @@ test("local quick note requires review and preserves the source", async ({
   ).toHaveCount(1);
 });
 
+test("count conflict blocks saving until the caregiver corrects the ordered bilingual card", async ({
+  page: p,
+}) => {
+  await start(p);
+  await p.locator("nav .new").click();
+  await p
+    .getByLabel("一句話記錄", { exact: true })
+    .fill("吐了四次，前兩次是未消化食物，後一次是液體");
+  await p.getByText("套用並核對").click();
+  const card = p.getByTestId("handoff");
+  await expect(card).toContainText("Check counts");
+  await expect(
+    p.getByRole("button", { name: "儲存", exact: true }),
+  ).toBeDisabled();
+  await card.locator("..").locator("input[type=number]").last().fill("2");
+  await expect(card).toContainText("2 × 未消化食物 / Undigested food");
+  await expect(card).toContainText("2 × 液體 / Liquid");
+  await expect(card).toContainText("Not recorded");
+  await save(p);
+  await p.reload();
+  await expect(
+    p.locator(".row").filter({ hasText: "前兩次是未消化食物" }),
+  ).toHaveCount(1);
+});
 test("demo sends only fixed IDs and falls back on quota exhaustion", async ({
   page: p,
 }) => {
@@ -503,9 +529,9 @@ test("demo sends only fixed IDs and falls back on quota exhaustion", async ({
   await p.getByText("試用 Gemini 內建範例").click();
   await p.getByText("用 Gemini 分析範例").click();
   await expect(p.getByText("gemini-3.1-flash-lite")).toBeVisible();
-  await p.getByLabel("一句話記錄").fill("私人筆記");
+  await p.getByLabel("一句話記錄", { exact: true }).fill("私人筆記");
   await expect(p.getByText("gemini-3.1-flash-lite")).toHaveCount(0);
-  await p.getByLabel("一句話記錄").clear();
+  await p.getByLabel("一句話記錄", { exact: true }).clear();
   await p.getByText("用 Gemini 分析範例").click();
   await expect(p.getByText(/Gemini 暫時無法使用/)).toBeVisible();
   expect(urls).toEqual(
@@ -538,15 +564,19 @@ test("private note uses real MiniLM and survives offline reload without cloud", 
   await expect(p.getByText("已啟用，可離線使用")).toBeVisible({
     timeout: 30000,
   });
-  await p.getByLabel("一句話記錄").fill("牠把剛吃下去的食物全吐回來了");
+  await p
+    .getByLabel("一句話記錄", { exact: true })
+    .fill("牠把剛吃下去的食物全吐回來了");
   await expect(p.getByText("MiniLM", { exact: true })).toBeVisible({
     timeout: 10000,
   });
   await expect(p.getByText("建議分類 · 嘔吐")).toBeVisible();
-  await p.getByLabel("一句話記錄").fill("牠一下就把晚餐掃光了");
+  await p
+    .getByLabel("一句話記錄", { exact: true })
+    .fill("牠一下就把晚餐掃光了");
   await expect(p.getByText("建議分類 · 飲食")).toBeVisible({ timeout: 10000 });
   await expect(p.getByText("MiniLM", { exact: true })).toBeVisible();
-  await p.getByLabel("一句話記錄").fill("今天沒有嘔吐");
+  await p.getByLabel("一句話記錄", { exact: true }).fill("今天沒有嘔吐");
   await expect(p.getByText("套用並核對")).toHaveCount(0);
   await p.getByText("移除本機模型").click();
   await expect(p.getByText(/下載到此裝置/)).toBeVisible();
@@ -557,7 +587,7 @@ test("vomiting photo and paused video stay local, with owner confirmation", asyn
   page: p,
 }) => {
   await start(p);
-  await p.locator(".quick a").first().click();
+  await p.goto("/records/new?cat=symptom");
   test.setTimeout(120000);
   await expect(p.getByText(/有任一警訊/)).toBeVisible();
   const calls: string[] = [];
@@ -583,11 +613,15 @@ test("vomiting photo and paused video stay local, with owner confirmation", asyn
   await p
     .locator(".file img")
     .evaluate((img: HTMLImageElement) => img.decode());
-  await expect(p.locator(".ai-observation .urgent")).toBeVisible();
+  await expect(
+    p.locator(".ai-observation .color-note, .ai-observation .urgent"),
+  ).toBeVisible({ timeout: 60000 });
   await expect(p.locator(".prediction")).toBeVisible({ timeout: 60000 });
   await p.getByText("查看嘔吐物外觀").click();
   await p.getByRole("button", { name: "區域 1", exact: true }).click();
   await expect(p.getByText(/局部偏紅/)).toBeVisible();
+  await expect(p.locator(".ai-observation")).toContainText("選取區域 1");
+  await expect(p.locator(".prediction")).toBeVisible({ timeout: 30000 });
   const appearance = p.locator('input[list="looks"]');
   await expect(appearance).toHaveValue("");
   await appearance.fill("原始觀察");
@@ -619,7 +653,7 @@ test("automatic CLIP inference for synthetic food and red samples offline", asyn
   test.setTimeout(120000);
   await start(p);
   await p.waitForFunction(() => !!navigator.serviceWorker.controller);
-  await p.locator(".quick a").first().click();
+  await p.goto("/records/new?cat=symptom");
   async function attach(mode: number) {
     const png = await p.evaluate((mode) => {
       let seed = 45;
@@ -670,10 +704,16 @@ test("automatic CLIP inference for synthetic food and red samples offline", asyn
   await expect(p.locator(".prediction")).toContainText("食物塊", {
     timeout: 60000,
   });
+  await expect(p.locator(".color-note")).toContainText("背景或食物");
+  await expect(p.locator(".ai-observation .urgent")).toHaveCount(0);
   const appearance = p.locator('input[list="looks"]');
   await expect(appearance).toHaveValue("");
   await p.getByText("將未確認的 AI 描述加入外觀").click();
   await expect(appearance).toHaveValue(/AI 外觀推測（未確認）/);
+  await p.getByText("查看嘔吐物外觀").click();
+  await p.getByText(/還看得出飼料/).click();
+  await expect(p.getByText("我看到食物顆粒，加入外觀")).toHaveCount(0);
+  await expect(p.getByText("外觀欄位已記錄，儲存前請核對。")).toBeVisible();
   await save(p);
   await context.setOffline(true);
   await p.goto("/records/new?cat=symptom");

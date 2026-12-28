@@ -248,7 +248,7 @@ it("opens a v1 IndexedDB snapshot repeatedly and upgrades on next write", async 
     }
     await repo.profile(p);
     const stored = await db.table("state").get("local");
-    expect(stored.data.settings.schemaVersion).toBe(5);
+    expect(stored.data.settings.schemaVersion).toBe(9);
     expect((await repo.read()).events).toEqual(data.events);
   } finally {
     db.close();
@@ -362,4 +362,29 @@ it("upgrades v2 backups and preserves separation across backup, restore and remo
   }
   remove(d, e.id);
   expect(validate(d).settings.preferences.separateEventIds).toEqual([]);
+});
+
+it("upgrades v8 without dropping preferences and round trips private translations per pet", async () => {
+  const original = {
+    ...data,
+    files: [],
+    settings: {
+      ...data.settings,
+      schemaVersion: 8,
+      preferences: { separateEventIds: [e.id] },
+    },
+  };
+  const journal = await restore(new Blob([JSON.stringify(original)]));
+  expect(journal.settings.schemaVersion).toBe(9);
+  expect(journal.settings.preferences).toEqual(original.settings.preferences);
+  const item = { field: "drug", source: "測試藥品", english: "Sample product" };
+  journal.pets[0]!.translations = [item];
+  journal.settings.activePetId = p.id;
+  journal.pets.push({ ...blankPet(), name: "Other" });
+  const copy = await restore(await backup(journal));
+  expect(copy.pets[0]!.translations).toEqual([item]);
+  expect(copy.pets[1]!.translations).toBeUndefined();
+  expect(copy.events).toEqual(journal.events);
+  copy.pets[0]!.translations!.push(item);
+  await expect(restore(await backup(copy))).rejects.toThrow();
 });

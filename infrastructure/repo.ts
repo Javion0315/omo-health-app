@@ -1,3 +1,14 @@
+import { cloud, cloudPublish, type PublicProfile } from "./cloud";
+import { mergeDuplicates } from "../domain/duplicates";
+import { legacyJournal } from "../domain/legacy";
+import type { MemberView } from "../domain/member";
+import {
+  readJournal,
+  writeJournal,
+  updateDisplay,
+  makeCard,
+  type Card,
+} from "./vault";
 import { verifyAvatar } from "./avatar";
 import { seedEpisodes } from "./demo";
 import Dexie from "dexie";
@@ -33,11 +44,23 @@ export const initial = (): Data => ({
     locale: "zh-TW",
     displayTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     demoMode: false,
-    schemaVersion: 5,
+    schemaVersion: 9,
     preferences: { separateEventIds: [] },
   },
 });
 export function migrate(raw: unknown) {
+  // v8 profiles have no saved translations. Preserve preferences and all records.
+  if (
+    raw &&
+    typeof raw === "object" &&
+    "settings" in raw &&
+    raw.settings &&
+    typeof raw.settings === "object" &&
+    "schemaVersion" in raw.settings &&
+    raw.settings.schemaVersion === 8
+  ) {
+    return { ...raw, settings: { ...raw.settings, schemaVersion: 9 } };
+  }
   if (
     raw &&
     typeof raw === "object" &&
@@ -48,16 +71,22 @@ export function migrate(raw: unknown) {
     ((raw.settings.schemaVersion === 1 && !("episodes" in raw)) ||
       raw.settings.schemaVersion === 2 ||
       raw.settings.schemaVersion === 3 ||
-      raw.settings.schemaVersion === 4)
+      raw.settings.schemaVersion === 4 ||
+      raw.settings.schemaVersion === 5 ||
+      raw.settings.schemaVersion === 6 ||
+      raw.settings.schemaVersion === 7)
   )
     return {
       ...raw,
       settings: {
         ...raw.settings,
-        schemaVersion: 5,
+        schemaVersion: 9,
         preferences:
           (raw.settings.schemaVersion === 3 ||
-            raw.settings.schemaVersion === 4) &&
+            raw.settings.schemaVersion === 4 ||
+            raw.settings.schemaVersion === 5 ||
+            raw.settings.schemaVersion === 6 ||
+            raw.settings.schemaVersion === 7) &&
           "preferences" in raw.settings
             ? raw.settings.preferences
             : {
@@ -146,7 +175,13 @@ export function remove(d: Data, id: string) {
 }
 export interface Repository {
   read(): Promise<Data>;
-  save(e: EventRow, files: FileRow[], episode?: string): Promise<void>;
+  save(
+    e: EventRow,
+    files: FileRow[],
+    episode?: string,
+    companions?: EventRow[],
+    reuse?: string[],
+  ): Promise<void>;
   profile(p: Pet): Promise<void>;
   delete(id: string): Promise<void>;
   replace(d: Data): Promise<void>;
@@ -162,16 +197,96 @@ function loadSnapshot(raw: unknown) {
   return data;
 }
 export class Local implements Repository {
+  private temporary?: Data;
+  constructor(readonly trial = false) {
+    if (trial) this.temporary = initial();
+  }
   private rev = "";
+  member = "";
+  private last: EventRow[] = [];
+  async open(view: MemberView) {
+    if (this.trial || !view.user) throw Error("invalid");
+    this.member = view.user;
+    this.rev = "";
+    const d = await this.read();
+    const migrateLegacy = !this.rev && view.items.length > 0;
+    if (migrateLegacy) {
+      const { pets, events } = legacyJournal(view.items);
+      d.pets = pets;
+      d.events = events;
+      d.settings.activePetId = pets[0]?.id;
+      await this.replace(d);
+    }
+    if (view.admin && !view.digest && migrateLegacy) {
+      const published = view.items.flatMap((r, i) => {
+        const event = d.events[i];
+        if (
+          !event ||
+          !r.shared ||
+          !d.pets.some((p) => p.id === event.petId && p.name === r.pet)
+        )
+          return [];
+        return [makeCard(event, r.pet, event.notes, [])];
+      });
+      await this.display(() => published);
+    }
+  }
+  async shareProfile(expected: string, name: string, profile?: PublicProfile) {
+    if (!cloud || this.trial || !this.member) throw Error("invalid");
+    await cloudPublish(this.rev, (cards) => cards, { expected, name, profile });
+  }
+  async display(fn: (cards: Card[]) => Card[], expected?: string) {
+    if (this.trial || (!cloud && this.member !== "admin"))
+      throw Error("invalid");
+    await updateDisplay(this.rev, fn, expected);
+  }
   async read() {
+    if (this.temporary) return structuredClone(this.temporary);
+    if (this.member) {
+      const row = await readJournal(this.member);
+      const data = row ? await restore(row.blob) : initial();
+      this.rev = row?.rev || "";
+      this.last = structuredClone(data.events);
+      return data;
+    }
     const row = await table.get("local");
     this.rev = row?.rev || "";
     return row ? loadSnapshot(row.data) : initial();
   }
-  async replace(raw: Data) {
+  async replace(raw: Data, reset = true) {
     const data = validate(raw);
     await Promise.all(data.files.map(checkFile));
     for (const pet of data.pets) await verifyAvatar(pet.avatar);
+    if (this.trial) {
+      this.temporary = structuredClone(data);
+      return;
+    }
+    if (this.member) {
+      data.settings.demoMode = false;
+      const demoIds = new Set(
+        data.events.filter((e) => e.isDemo).map((e) => e.id),
+      );
+      data.pets = data.pets.filter((p) => !p.isDemo);
+      data.events = data.events.filter((e) => !e.isDemo);
+      data.files = data.files.filter((f) => !f.isDemo);
+      data.episodes = data.episodes.filter((e) =>
+        data.pets.some((p) => p.id === e.petId),
+      );
+      data.settings.preferences.separateEventIds =
+        data.settings.preferences.separateEventIds.filter(
+          (id) => !demoIds.has(id),
+        );
+      validate(data);
+      this.rev = await writeJournal(
+        this.member,
+        this.rev,
+        await backup(data),
+        data.events,
+        this.last,
+        reset,
+      );
+      return;
+    }
     const rev = uid();
     await db.transaction("rw", table, async () => {
       if (((await table.get("local"))?.rev || "") !== this.rev)
@@ -181,23 +296,53 @@ export class Local implements Repository {
     this.rev = rev;
   }
   async change(fn: (d: Data) => void) {
+    if (this.temporary) {
+      const data = structuredClone(this.temporary);
+      fn(data);
+      return this.replace(data);
+    }
+    if (this.member) {
+      const row = await readJournal(this.member);
+      if ((row?.rev || "") !== this.rev) throw Error("stale");
+      const data = row ? await restore(row.blob) : initial();
+      fn(data);
+      return this.replace(data, false);
+    }
     const row = await table.get("local");
     const d = row ? loadSnapshot(row.data) : initial();
     fn(d);
     await this.replace(d);
   }
-  async save(e: EventRow, files: FileRow[], episode?: string) {
+  async save(
+    e: EventRow,
+    files: FileRow[],
+    episode?: string,
+    companions: EventRow[] = [],
+    reuse?: string[],
+  ) {
     await this.change((d) => {
+      for (const extra of companions) {
+        if (
+          extra.petId !== e.petId ||
+          extra.isDemo !== e.isDemo ||
+          extra.id === e.id ||
+          d.events.some((v) => v.id === extra.id)
+        )
+          throw Error("invalid");
+        d.events.push(extra);
+      }
       if (episode) {
         const ep = d.episodes.find(
           (a) => a.id === episode && a.petId === e.petId,
         );
         if (!ep) throw Error("invalid");
         if (!ep.relatedEventIds.includes(e.id)) ep.relatedEventIds.push(e.id);
+        ep.relatedEventIds.push(...companions.map((v) => v.id));
         ep.updatedAt = e.updatedAt;
       }
       d.events = [...d.events.filter((x) => x.id !== e.id), e];
       d.files = [...d.files.filter((f) => f.eventId !== e.id), ...files];
+      if (reuse) mergeDuplicates(d, e.petId, reuse);
     });
   }
   async delete(id: string) {

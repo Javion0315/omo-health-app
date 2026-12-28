@@ -13,7 +13,11 @@ export function age(birth: string, date: string, l: Lang) {
     .filter(Boolean)
     .join(" / ");
 }
-export function observations(rows: EventRow[], l: Lang) {
+export function observations(
+  rows: EventRow[],
+  l: Lang,
+  text: (k: string, v: string) => string = (_, v) => v,
+) {
   const t = (k: string) => label(k, l);
   const metrics = [
     ["appetite", "feeding"],
@@ -35,16 +39,20 @@ export function observations(rows: EventRow[], l: Lang) {
         value = t("appetiteLoss");
       else if (e.category === cat) {
         if (key === "appetite" || key === "activity")
-          value = String(d[key] || "");
+          value = text(key, String(d[key] || ""));
         else if (key === "weight") value = d.weightValue + " " + d.unit;
         else if (key === "hydration")
           value =
             d.amount != null
               ? d.amount + " " + (d.waterUnit || t("unknown"))
-              : e.notes;
+              : text("notes", e.notes);
         else if (d.kind === key)
           value =
-            [d.count ? t("count") + " " + d.count : "", d.appearance, e.notes]
+            [
+              d.count ? t("count") + " " + d.count : "",
+              text("appearance", String(d.appearance ?? "")),
+              text("notes", e.notes),
+            ]
               .filter(Boolean)
               .join(" · ") || t(key);
       }
