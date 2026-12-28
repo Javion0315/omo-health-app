@@ -3,7 +3,7 @@ import {
   inspectFrame,
   useVisionSession,
 } from "../../infrastructure/visionClient";
-import type { Look } from "../../domain/vision";
+import { reviewAppearance, type Look } from "../../domain/vision";
 import { ScanSearch } from "@lucide/vue";
 import { inspectPatch } from "../../domain/visual";
 import { useHealth } from "../store";
@@ -21,16 +21,15 @@ const failed = ref(false);
 const active = ref(false);
 const time = ref(0);
 const release = useVisionSession();
+const zoomed = ref(false),
+  tile = ref<number>();
 const pending = ref(false),
   unavailable = ref(false),
   look = ref<Look>(),
   red = ref(false);
 let request: AbortController | undefined;
 const description = computed(() => ({
-  food: tr(
-    "疑似可見飼料或食物塊，外觀像未完全消化的食物。",
-    "Possible kibble or food chunks resembling incompletely digested food.",
-  ),
+  food: tr("疑似可見飼料顆粒或食物塊。", "Possible kibble or food pieces."),
   red: tr(
     "外觀像紅色液體或血色痕跡。",
     "Possible red fluid or blood-colored streaks.",
@@ -48,9 +47,11 @@ const description = computed(() => ({
   ),
 }));
 const alertColor = computed(
-  () => red.value || look.value === "red" || look.value === "grounds",
+  () => look.value === "red" || look.value === "grounds",
 );
-async function analyze(image: HTMLCanvasElement) {
+async function analyze(image: HTMLCanvasElement, area?: number) {
+  tile.value = area;
+  zoomed.value = false;
   request?.abort();
   const current = new AbortController();
   request = current;
@@ -69,25 +70,41 @@ async function analyze(image: HTMLCanvasElement) {
       return;
     }
     red.value = full.red;
-    const edge = Math.min(image.width, image.height);
-    ctx.clearRect(0, 0, 224, 224);
-    ctx.drawImage(
-      image,
-      (image.width - edge) / 2,
-      (image.height - edge) / 2,
-      edge,
-      edge,
-      0,
-      0,
-      224,
-      224,
-    );
-    const value = await inspectFrame(
-      ctx.getImageData(0, 0, 224, 224).data,
-      current.signal,
-    );
+    const side = Math.min(image.width, image.height);
+    const cx =
+      area === undefined
+        ? image.width / 2
+        : (((area % 3) + 0.5) * image.width) / 3;
+    const cy =
+      area === undefined
+        ? image.height / 2
+        : ((Math.floor(area / 3) + 0.5) * image.height) / 3;
+    const read = async (scale: number) => {
+      if (current.signal.aborted) return;
+      const edge = area === undefined ? side * scale : side / 3;
+      ctx.clearRect(0, 0, 224, 224);
+      ctx.drawImage(
+        image,
+        cx - edge / 2,
+        cy - edge / 2,
+        edge,
+        edge,
+        0,
+        0,
+        224,
+        224,
+      );
+      const data = ctx.getImageData(0, 0, 224, 224).data;
+      if (!inspectPatch(data, 224)) return { look: "other" as const };
+      return inspectFrame(data, current.signal);
+    };
+    const value =
+      area === undefined && side >= 224
+        ? await reviewAppearance(read)
+        : await read(1);
     if (!current.signal.aborted) {
-      look.value = value;
+      look.value = value?.look;
+      zoomed.value = !!value && "zoomed" in value && value.zoomed === true;
       unavailable.value = !value;
     }
   } catch {
@@ -124,7 +141,7 @@ const tone = computed(() => ({
   dark: tr("偏暗", "Dark"),
   mixed: tr("其他或混合色", "Other or mixed colors"),
 }));
-function inspect(n: number) {
+function inspect(n: number, recheck = false) {
   const image = canvas.value!;
   selected.value = n;
   const size = Math.floor(Math.min(image.width, image.height) / 3);
@@ -134,6 +151,7 @@ function inspect(n: number) {
   );
   const data = image.getContext("2d")!.getImageData(x, y, size, size);
   result.value = inspectPatch(data.data, size);
+  if (recheck) void analyze(image, n);
 }
 function capture() {
   const source = props.media;
@@ -167,7 +185,9 @@ function capture() {
   }
 }
 const foodRecorded = computed(() =>
-  /食物顆粒|未消化|food pieces|undigested/i.test(props.appearance),
+  /食物顆粒|飼料顆粒|未消化|food pieces|kibble|undigested/i.test(
+    props.appearance,
+  ),
 );
 </script>
 <template>
@@ -196,11 +216,25 @@ const foodRecorded = computed(() =>
           )
         }}
       </p>
+      <small class="scope" v-if="tile !== undefined"
+        >{{ tr("選取區域 ", "Selected tile ") }}{{ tile + 1 }}</small
+      >
+      <small class="scope" v-else-if="zoomed">{{
+        tr("中央兩種放大範圍的結果一致", "Both closer center views agree")
+      }}</small>
       <p v-if="look" class="prediction">{{ description[look] }}</p>
+      <p v-if="red && !alertColor" class="color-note">
+        {{
+          tr(
+            "全圖有偏紅色塊，可能來自背景或食物。顏色無法確認是否有血。",
+            "Reddish pixels in the full frame may come from the background or food. Color alone cannot identify blood.",
+          )
+        }}
+      </p>
       <p v-if="alertColor" class="urgent">
         <b>{{
           tr(
-            "需留意疑似血色或深色顆粒",
+            "請核對紅色痕跡或深色顆粒",
             "Check for possible blood or dark granules",
           )
         }}</b><br />{{
@@ -210,6 +244,12 @@ const foodRecorded = computed(() =>
           )
         }}
       </p>
+      <small v-if="red && !alertColor">{{
+        tr(
+          "若疑似有血或咖啡渣狀物，請立即前往動物急診。",
+          "If you suspect blood or coffee-ground material, go to an emergency vet now.",
+        )
+      }}</small>
       <p v-if="look === 'food'">
         {{
           tr(
@@ -220,8 +260,8 @@ const foodRecorded = computed(() =>
       </p>
       <small>{{
         tr(
-          "實驗性外觀比對，主要看畫面中央。可能漏判出血或異物，不能判定消化程度或排除急症。",
-          "Experimental visual matching, mainly at the center. It may miss blood or foreign objects and cannot determine digestion or rule out an emergency.",
+          "預設比對中央，主體偏離時可點選下方區域重看。影像可能漏判出血或異物，無法判定消化程度或排除急症。",
+          "The center is checked first. Select a tile below for off-center material. It may miss blood or foreign objects and cannot determine digestion or rule out an emergency.",
         )
       }}</small>
       <button v-if="unavailable" type="button" class="outline" @click="capture">
@@ -237,6 +277,7 @@ const foodRecorded = computed(() =>
           emit(
             'record',
             tr('AI 外觀推測（未確認）', 'AI appearance estimate (unverified)') +
+              (tile !== undefined ? tr(' 區域 ', ' Tile ') + (tile + 1) : '') +
               ' · ' +
               description[look],
           )
@@ -284,8 +325,8 @@ const foodRecorded = computed(() =>
       <p>
         {{
           tr(
-            "點選最能看到嘔吐物的一格。只取該格中央的顏色與明暗變化，背景和光線會影響結果。",
-            "Choose the tile showing the material. Only color and contrast at its center are sampled. Lighting and background affect results.",
+            "點選一格，CLIP 會重新比對該格中央。背景和光線會影響結果。",
+            "Select a tile to rerun CLIP at its center. Lighting and background affect results.",
           )
         }}
       </p>
@@ -298,11 +339,17 @@ const foodRecorded = computed(() =>
             type="button"
             :aria-label="tr('區域', 'Tile') + ' ' + i"
             :aria-pressed="selected === i - 1"
-            @click="inspect(i - 1)"
+            @click="inspect(i - 1, true)"
           ></button>
         </div>
       </div>
       <div aria-live="polite">
+        <p v-if="tile !== undefined && look">
+          {{ tr("區域 ", "Tile ") }}{{ tile + 1 }} · {{ description[look] }}
+        </p>
+        <p v-else-if="tile !== undefined && pending">
+          {{ tr("正在比對選取區域…", "Checking the selected tile…") }}
+        </p>
         <template v-if="result">
           <p class="reading">
             {{ tr("區域", "Tile") }} {{ selected + 1 }} ·
@@ -392,10 +439,18 @@ const foodRecorded = computed(() =>
 .ai-observation strong {
   color: var(--forest);
 }
+.scope {
+  display: block;
+  margin-top: 4px;
+}
 .prediction {
   font-size: 1.08rem;
   font-weight: 600;
   color: var(--ink);
+}
+.color-note {
+  font-weight: 600;
+  color: var(--forest);
 }
 .urgent {
   color: var(--error);

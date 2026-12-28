@@ -1,0 +1,11 @@
+.omo-private/
+.local-model/
+AI-for-Pets/
+.env*
+*.sqlite*
+*.log
+omo-health.json
+test-results/
+playwright-report/
+.git/
+

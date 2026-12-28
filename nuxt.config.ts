@@ -1,6 +1,6 @@
 import tailwind from "@tailwindcss/vite";
 import { resolve } from "node:path";
-import { injectCsp, projectRoot, publicDir } from "./headers.mjs";
+import { cloudConfig, injectCsp, projectRoot, publicDir } from "./headers.mjs";
 export default defineNuxtConfig({
   compatibilityDate: "2026-01-01",
   ssr: false,
@@ -46,7 +46,11 @@ export default defineNuxtConfig({
   telemetry: false,
   modules: ["@pinia/nuxt", "@nuxtjs/i18n", "@vite-pwa/nuxt"],
   css: ["~/assets/main.css"],
-  vite: { worker: { format: "es" }, plugins: [tailwind()] },
+  vite: {
+    define: { "import.meta.env.VITE_OMO_CLOUD": JSON.stringify(cloudConfig) },
+    worker: { format: "es" },
+    plugins: [tailwind()],
+  },
   typescript: { strict: true },
   experimental: { appManifest: false },
   i18n: {

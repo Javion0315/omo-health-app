@@ -1,3 +1,7 @@
+import { linkedMedication } from "./medicationMemory";
+import { reportEnglish, type Translate } from "./reportEnglish";
+import { orderTime } from "./model";
+import { contentNames } from "./observationText";
 import {
   options,
   wall,
@@ -13,8 +17,17 @@ export function describe(
   l: Lang,
   omit: string[] = [],
   separator = " · ",
+  translate: Translate = (_, v) => v,
 ) {
   const t = (k: string) => label(k, l);
+  const text = (k: string, v: unknown) =>
+    l === "en" && typeof v === "string"
+      ? translate(
+          k,
+          v,
+          e.category === "medical_visit" ? e.details.clinicName : undefined,
+        )
+      : String(v);
   return Object.entries({ ...e.details, notes: e.notes })
     .filter(
       ([k, v]) =>
@@ -22,9 +35,21 @@ export function describe(
         v !== undefined &&
         String(v) !== "",
     )
-    .map(
-      ([k, v]) =>
-        t(k) + " — " + (Object.hasOwn(options, k) ? t(String(v)) : String(v)),
+    .map(([k, v]) =>
+      k === "phases" && e.category === "symptom"
+        ? (l === "en" ? "Sequence" : "順序") +
+          " — " +
+          e.details.phases
+            ?.map(
+              (p) =>
+                p.count + " × " + contentNames[p.content][l === "en" ? 1 : 0],
+            )
+            .join(" → ")
+        : k === "intake"
+          ? (l === "en" ? "Food eaten" : "吃了什麼") + " — " + text(k, v)
+          : t(k) +
+            " — " +
+            (Object.hasOwn(options, k) ? t(String(v)) : text(k, v)),
     )
     .join(separator);
 }
@@ -37,6 +62,7 @@ export interface SummaryService {
     l: Lang,
     mode: Mode,
     date: string,
+    translate?: Translate,
   ): {
     profile: string;
     history: string[];
@@ -46,15 +72,31 @@ export interface SummaryService {
     docs: string[];
   };
 }
-export const clinical: SummaryService = (p, selected, files, l, mode, date) => {
+export const clinical: SummaryService = (
+  p,
+  selected,
+  files,
+  l,
+  mode,
+  date,
+  translate = reportEnglish,
+) => {
+  const text: Translate = l === "en" ? translate : (_, v) => v;
+  const details = (row: EventRow, omit: string[] = [], separator = " · ") =>
+    describe(row, l, omit, separator, text);
   const t = (k: string) => label(k, l);
   const events = new Map(selected.map((e) => [e.id, e]));
-  const rows = [...events.values()].sort(
-    (a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt),
-  );
+  const rows = [...events.values()].sort((a, b) => orderTime(b) - orderTime(a));
   const stamp = (e: EventRow) =>
-    wall(e.occurredAt, e.timezone).replace("T", " ") + " " + e.timezone;
-  const daily = observations(rows, l).map((m) => {
+    wall(e.occurredAt, e.timezone).replace("T", " ") +
+    (e.occurredAt.length === 10
+      ? l === "en"
+        ? " Time not recorded"
+        : " 時間未記錄"
+      : "") +
+    " " +
+    e.timezone;
+  const daily = observations(rows, l, text).map((m) => {
     const list =
       mode === "quick" ? m.entries.slice(0, 1) : [...m.entries].reverse();
     return (
@@ -85,7 +127,7 @@ export const clinical: SummaryService = (p, selected, files, l, mode, date) => {
   const profile = [
     p.name,
     t(p.species),
-    p.breed || t("unknown"),
+    (p.breed && text("breed", p.breed)) || t("unknown"),
     t(p.sex || "unknown"),
     "\n" + t("age") + " — " + age(p.birthDate, date, l),
     w
@@ -98,7 +140,10 @@ export const clinical: SummaryService = (p, selected, files, l, mode, date) => {
         sourceDay(w) +
         ")"
       : "",
-    "\n" + t("allergies") + " — " + (p.allergies || t("unknown")),
+    "\n" +
+      t("allergies") +
+      " — " +
+      ((p.allergies && text("allergies", p.allergies)) || t("unknown")),
   ]
     .filter(Boolean)
     .reduce((a, b) => a + (b.startsWith("\n") ? "" : " · ") + b);
@@ -107,11 +152,13 @@ export const clinical: SummaryService = (p, selected, files, l, mode, date) => {
     groups = new Map<string, string[]>();
   for (const e of rows.reverse()) {
     if (e.category === "medical_visit") {
-      visits.push(stamp(e) + "\n" + describe(e, l, ["cost", "currency"], "\n"));
+      visits.push(stamp(e) + "\n" + details(e, ["cost", "currency"], "\n"));
       continue;
     }
     if (e.category === "medication") {
       const d = e.details;
+      const linked = linkedMedication(e);
+      const name = d.drug || linked?.name;
       const key =
         d.drug && d.course && d.dose != null && d.doseUnit && d.route
           ? JSON.stringify([
@@ -127,17 +174,19 @@ export const clinical: SummaryService = (p, selected, files, l, mode, date) => {
             ])
           : e.id;
       const item = groups.get(key) || [
-        d.drug || t("unknown"),
+        (name && text("drug", name)) || t("unknown"),
         d.dose == null
           ? t("unknown")
           : d.dose + " " + (d.doseUnit || t("insufficient")),
         d.route ? t(d.route) : t("unknown"),
         [
-          d.course,
-          d.frequency && t("frequency") + " " + d.frequency,
-          d.period,
+          d.course && text("course", d.course),
+          d.frequency && t("frequency") + " " + text("frequency", d.frequency),
+          d.period && text("period", d.period),
           d.medicationStatus &&
-            t("medicationStatus") + " " + d.medicationStatus,
+            t("medicationStatus") +
+              " " +
+              text("medicationStatus", d.medicationStatus),
         ]
           .filter(Boolean)
           .join(" · ") || t("unknown"),
@@ -146,7 +195,7 @@ export const clinical: SummaryService = (p, selected, files, l, mode, date) => {
       item[4] +=
         [
           stamp(e),
-          describe(e, l, [
+          details(linked ? { ...e, notes: linked.rest } : e, [
             "drug",
             "dose",
             "doseUnit",
@@ -163,20 +212,22 @@ export const clinical: SummaryService = (p, selected, files, l, mode, date) => {
       continue;
     }
     const day = sourceDay(e);
-    const text =
+    const entryText =
       e.category === "symptom" || e.category === "other"
-        ? describe(e, l)
+        ? details(e)
         : [
             (e.category === "elimination" && e.details.kind) ||
             (e.category === "hydration" && e.details.amount == null)
               ? ""
-              : e.notes,
-            e.category === "behavior" ? e.details.unusual : "",
+              : text("notes", e.notes),
+            e.category === "behavior" && e.details.unusual
+              ? text("unusual", e.details.unusual)
+              : "",
             e.category === "elimination" && !e.details.kind
-              ? e.details.appearance
+              ? text("appearance", e.details.appearance ?? "")
               : "",
             mode !== "quick"
-              ? describe(e, l, [
+              ? details(e, [
                   "notes",
                   "unusual",
                   "appearance",
@@ -189,11 +240,11 @@ export const clinical: SummaryService = (p, selected, files, l, mode, date) => {
           ]
             .filter(Boolean)
             .join(" · ");
-    if (text) {
+    if (entryText) {
       if (!history.has(day)) history.set(day, []);
       history
         .get(day)!
-        .push(stamp(e).slice(11) + " · " + t(e.category) + " · " + text);
+        .push(stamp(e).slice(11) + " · " + t(e.category) + " · " + entryText);
     }
   }
   return {

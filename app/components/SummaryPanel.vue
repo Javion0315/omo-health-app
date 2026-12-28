@@ -1,4 +1,16 @@
 <script setup lang="ts">
+import { translationMemory } from "../../domain/medicationMemory";
+import { translationKey, type TranslationEntry } from "../../domain/model";
+import { trial } from "../../infrastructure/cloud";
+import { reportEnglish, type Translate } from "../../domain/reportEnglish";
+import {
+  checkedDraft,
+  eligible,
+  medicalField,
+  displayTranslation,
+} from "../../domain/translation";
+import { translationCache } from "../../infrastructure/translationAssets";
+import { handoff } from "../../domain/handoff";
 import { overview } from "../../domain/diary";
 import { parseDate } from "@internationalized/date";
 import { today, filterRows, sourceDay } from "../../domain/model";
@@ -88,13 +100,286 @@ const bilingual = computed(() => lang.value === "both");
 const primary = computed(() => (lang.value === "en" ? "en" : "zh-TW"));
 const l = (k: string) => label(k, primary.value);
 const en = (k: string) => label(k, "en");
+const privatePet = computed(() => !!s.pet && !s.pet.isDemo && !trial);
+const remembered = computed(
+  () =>
+    new Map(
+      [
+        ...translationMemory(
+          privatePet.value ? (s.pet?.translations ?? []) : [],
+          s.rows,
+        ).values(),
+      ].map((item) => [translationKey(item), item.english]),
+    ),
+);
+const remember = ref(true);
+const saving = ref(false);
+const originalOnly = ref(new Set<string>());
+const edits = ref(new Map<string, string>());
+watch(
+  () => s.pet?.id,
+  () => {
+    remember.value = true;
+    originalOnly.value.clear();
+    edits.value.clear();
+    machine.value.clear();
+    stopTranslation();
+  },
+);
+function revise(key: string, event: Event) {
+  edits.value.set(key, (event.target as HTMLTextAreaElement).value);
+  confirmed.value = false;
+}
+const machine = ref(new Map<string, string>());
+const running = ref(false),
+  progress = ref(0),
+  total = ref(0),
+  failed = ref(false);
+let worker: Worker | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+function stopTranslation(error = false) {
+  clearTimeout(timer);
+  worker?.terminate();
+  worker = undefined;
+  running.value = false;
+  failed.value = error;
+}
+onBeforeUnmount(() => stopTranslation());
 const reports = computed(() => {
   const date = today();
+  const fields = new Map<
+    string,
+    {
+      key: string;
+      field: string;
+      source: string;
+      clinic?: string;
+      suggestion: string;
+    }
+  >();
+  const translate: Translate = (field, source, clinic) => {
+    if (field !== "drug" && !/\p{Script=Han}/u.test(source)) return source;
+    if (field === "treatments" && /[\r\n]/.test(source)) {
+      return source
+        .split(/\r\n?|\n/)
+        .map((line) => translate(field, line, clinic))
+        .join("\n");
+    }
+    if (
+      field === "treatments" &&
+      reportEnglish(field, source).startsWith("Original (untranslated):")
+    ) {
+      const clauses = source.split(/([，、；;]|(?<!\d),|,(?!\d))/);
+      if (clauses.length > 1 && clauses.length <= 41)
+        return clauses
+          .map((part, i) => (i % 2 ? part : translate(field, part, clinic)))
+          .join("");
+    }
+    const key = translationKey({ field, source, clinic });
+    const local =
+      remembered.value.get(key) ??
+      machine.value.get(key) ??
+      reportEnglish(field, source, clinic);
+    const clinicKey = translationKey({
+      field: "clinicName",
+      source: clinic ?? "",
+    });
+    const clinicEdit =
+      clinic &&
+      !originalOnly.value.has(clinicKey) &&
+      (edits.value.get(clinicKey)?.trim() || remembered.value.get(clinicKey));
+    const suggestion =
+      clinicEdit &&
+      field === "notes" &&
+      !local.startsWith("Original (untranslated):")
+        ? local.replaceAll(
+            reportEnglish("clinicName", clinic!),
+            () => clinicEdit,
+          )
+        : local;
+    fields.set(key, {
+      key,
+      field,
+      source,
+      suggestion,
+      clinic: field === "notes" ? clinic : undefined,
+    });
+    const edit = edits.value.get(key)?.trim();
+    const keep = originalOnly.value.has(key);
+    if (field === "drug" && !edit && suggestion === source && !keep)
+      return source;
+    return displayTranslation(
+      field,
+      source,
+      keep ? "Original (untranslated): " + source : edit || suggestion,
+      bilingual.value,
+      !edit && !remembered.value.has(key) && machine.value.has(key),
+    );
+  };
   const render = (locale: Lang) =>
-    clinical(s.pet!, selected.value, files.value, locale, mode.value, date);
+    clinical(
+      s.pet!,
+      selected.value,
+      files.value,
+      locale,
+      mode.value,
+      date,
+      translate,
+    );
   const main = render(primary.value);
-  return { main, english: bilingual.value ? render("en") : undefined };
+  const english = bilingual.value ? render("en") : undefined;
+  const extra = (key: string, value?: string) =>
+    lang.value === "zh-TW" || !value ? "" : translate(key, value);
+  const custom = {
+    reason: extra("reason", reason.value),
+    title: extra(
+      "episodes",
+      auto.value?.titleKey ? undefined : ep.value?.title,
+    ),
+    description: extra("details", ep.value?.description),
+    owner: extra("notes", ep.value?.ownerNotes),
+    medicalHistory: extra("medicalHistory", past.value),
+    followup: extra("followup", questions.value),
+  };
+  const translations = [...fields.values()];
+  const pending = translations.filter(
+    (f) =>
+      originalOnly.value.has(f.key) ||
+      (f.suggestion.startsWith("Original (untranslated):") &&
+        !edits.value.get(f.key)?.trim()),
+  ).length;
+  return { main, english, translations, pending, custom };
 });
+const changes = computed(() => {
+  const values: TranslationEntry[] = [];
+  if (!privatePet.value) return values;
+  for (const f of reports.value.translations) {
+    const english = edits.value.get(f.key)?.trim();
+    if (english && !originalOnly.value.has(f.key) && english !== f.suggestion)
+      values.push({
+        field: f.field,
+        source: f.source,
+        ...(f.clinic ? { clinic: f.clinic } : {}),
+        english,
+      });
+  }
+  return values;
+});
+async function approve(event: Event) {
+  const checked = (event.target as HTMLInputElement).checked;
+  if (!checked || !remember.value || !changes.value.length) {
+    confirmed.value = checked;
+    return;
+  }
+  const id = s.pet!.id,
+    before = paper.value?.innerText;
+  saving.value = true;
+  try {
+    await s.updateTranslations(id, changes.value);
+    await nextTick();
+    confirmed.value =
+      !s.error &&
+      s.pet?.id === id &&
+      before === paper.value?.innerText &&
+      !changes.value.length;
+  } finally {
+    saving.value = false;
+  }
+}
+async function forget(key: string) {
+  confirmed.value = false;
+  await s.updateTranslations(s.pet!.id, [], key);
+  if (!s.error && !remembered.value.has(key)) edits.value.delete(key);
+}
+const candidates = computed(() =>
+  reports.value.translations.filter(
+    (f) =>
+      eligible(f.field) &&
+      !originalOnly.value.has(f.key) &&
+      f.suggestion.startsWith("Original (untranslated):") &&
+      !edits.value.get(f.key)?.trim(),
+  ),
+);
+const aiCount = computed(
+  () =>
+    reports.value.translations.filter(
+      (f) =>
+        !originalOnly.value.has(f.key) &&
+        !remembered.value.has(f.key) &&
+        machine.value.has(f.key) &&
+        !edits.value.get(f.key)?.trim(),
+    ).length,
+);
+function translateDraft() {
+  const list = candidates.value;
+  if (!list.length || running.value) return;
+  confirmed.value = false;
+  running.value = true;
+  progress.value = 0;
+  total.value = list.length;
+  failed.value = false;
+  const timeout = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stopTranslation(true), 120000);
+  };
+  try {
+    const current = new Worker(
+      new URL("../../infrastructure/translation.worker.ts", import.meta.url),
+      { type: "module" },
+    );
+    worker = current;
+    current.onerror = () => {
+      if (worker === current) stopTranslation(true);
+    };
+    current.onmessage = ({ data }) => {
+      if (worker !== current) return;
+      if (data.error) {
+        stopTranslation(true);
+        return;
+      }
+      const f = list[progress.value++]!;
+      const value = checkedDraft(f.source, data.value);
+      if (value) {
+        machine.value.set(f.key, value);
+        confirmed.value = false;
+      }
+      if (progress.value === list.length) stopTranslation();
+      else timeout();
+    };
+    timeout();
+    current.postMessage(list.map(({ field, source }) => ({ field, source })));
+  } catch {
+    stopTranslation(true);
+  }
+}
+let autoTimer: ReturnType<typeof setTimeout> | undefined;
+let generation = 0;
+function resetJob() {
+  generation++;
+  clearTimeout(autoTimer);
+  stopTranslation();
+  total.value = 0;
+}
+onBeforeUnmount(resetJob);
+watch(
+  [draft, lang, selected, reason, questions, past, docs, mode],
+  () => {
+    resetJob();
+    if (!draft.value || lang.value === "zh-TW" || !candidates.value.length)
+      return;
+    const id = generation;
+    autoTimer = setTimeout(async () => {
+      if (
+        (await window.caches?.has(translationCache).catch(() => false)) &&
+        id === generation &&
+        !confirmed.value &&
+        !total.value
+      )
+        translateDraft();
+    }, 650);
+  },
+  { flush: "post" },
+);
 const blocks = computed(() => {
   const { main, english } = reports.value;
   return (["history", "daily", "visits", "docs"] as const).map((field, i) => ({
@@ -263,6 +548,135 @@ function print() {
           )
         }}
       </p>
+      <div
+        v-if="candidates.length || running || aiCount || failed"
+        class="ai-review"
+      >
+        <button v-if="running" type="button" @click="stopTranslation()">
+          {{ tr("停止翻譯", "Stop translating") }}
+        </button>
+        <button
+          v-else-if="candidates.length"
+          type="button"
+          @click="translateDraft"
+        >
+          {{ tr("AI 翻譯摘要", "Translate draft with AI") }}
+        </button>
+        <p role="status">
+          <template v-if="running"
+            >{{ tr("裝置端翻譯中", "Translating on device") }} {{ progress }} /
+            {{ total }}</template
+          >
+          <template v-else-if="failed">{{
+            tr(
+              "無法載入或執行模型，已保留原文。請確認網路及儲存空間後重試。",
+              "Model unavailable. Original text retained. Check connectivity and storage, then retry.",
+            )
+          }}</template>
+          <template v-else-if="total && candidates.length">{{
+            tr(
+              "部分文字無法可靠翻譯，請核對原文。",
+              "Some entries could not be translated reliably. Review the originals.",
+            )
+          }}</template>
+          <template v-else-if="candidates.length">{{
+            tr(
+              "首次下載約 130 MB，之後自動在裝置上翻譯。病歷不會送出。",
+              "First download is about 130 MB. Subsequent drafts translate automatically on device. Records stay local.",
+            )
+          }}</template>
+        </p>
+        <p v-if="aiCount">
+          {{ tr("AI 草稿", "AI drafts") }} · {{ aiCount }}
+          {{
+            tr(
+              "項，請對照原文核對品種、主詞、否定詞和數值。",
+              "entries. Check breed, subject, negation and numbers against the originals.",
+            )
+          }}
+        </p>
+      </div>
+      <details v-if="reports.translations.length" class="translations">
+        <summary>
+          {{ tr("核對英文翻譯", "Review English translations") }} ({{
+            reports.translations.length
+          }})<span v-if="reports.pending">
+            · {{ reports.pending }} {{ tr("項保留原文", "untranslated") }}</span
+          >
+        </summary>
+        <p>
+          {{
+            tr(
+              "「同次用藥」與「藥物名稱」共用相同藥名的譯文，劑量與頻率分開核對。可填官方院名，清空則採用原建議。已記住的譯文可隨時修改或移除。",
+              "Matching medicine names share a translation across visits and medication entries. Check doses and frequencies separately. Enter an official clinic name if known. Clear an edit to use the suggestion. Saved translations can be edited or removed.",
+            )
+          }}
+        </p>
+        <p v-if="reports.translations.some((f) => medicalField(f.field))">
+          {{
+            tr(
+              "英文摘要也會附上用藥、處方、檢查和筆記原文。請對照原件核對藥名、劑量、數值、單位與參考範圍。",
+              "English reports retain original medication, prescription, test and note text. Verify drug names, doses, values, units and reference ranges against the source documents.",
+            )
+          }}
+        </p>
+        <div v-for="f in reports.translations" :key="f.key">
+          <label
+            >{{
+              f.field === "intake" ? tr("吃了什麼", "Food eaten") : t(f.field)
+            }}
+            · {{ f.source }}
+            <small
+              v-if="
+                !originalOnly.has(f.key) &&
+                !remembered.has(f.key) &&
+                machine.has(f.key) &&
+                !edits.get(f.key)?.trim()
+              "
+            >
+              · {{ tr("AI 草稿", "AI draft") }}</small
+            >
+            <textarea
+              lang="en"
+              maxlength="4000"
+              :disabled="saving || originalOnly.has(f.key)"
+              rows="2"
+              :value="
+                edits.get(f.key) ??
+                (f.suggestion.startsWith('Original (untranslated):')
+                  ? ''
+                  : f.suggestion)
+              "
+              :placeholder="
+                tr(
+                  '可補上英文，留空保留原文',
+                  'Enter English or leave the original',
+                )
+              "
+              @input="revise(f.key, $event)"
+            />
+          </label>
+          <button
+            type="button"
+            class="textlink"
+            v-if="remembered.has(f.key)"
+            :disabled="s.busy || running"
+            @click="forget(f.key)"
+          >
+            {{ tr("已記住 · 移除此譯文", "Saved · Forget translation") }}
+          </button>
+          <label v-if="medicalField(f.field)" class="check"
+            ><input
+              type="checkbox"
+              v-model="originalOnly"
+              :value="f.key"
+              @change="confirmed = false"
+            />{{
+              tr("此項只保留原文", "Keep only the original for this entry")
+            }}</label
+          >
+        </div>
+      </details>
     </section>
   </div>
   <template v-if="draft && selected.length"
@@ -290,6 +704,20 @@ function print() {
         <p>{{ reports.main.profile }}</p>
         <p v-if="reports.english" lang="en">{{ reports.english.profile }}</p>
       </div>
+      <section v-if="bilingual && selected.some((e) => handoff(e))">
+        <h3>嘔吐就醫卡 / Vomiting handoff</h3>
+        <p
+          v-for="e in selected.filter((e) => handoff(e))"
+          :key="e.id"
+          style="
+            white-space: pre-line;
+            overflow-wrap: anywhere;
+            break-inside: avoid;
+          "
+        >
+          {{ handoff(e) }}
+        </p>
+      </section>
       <section v-if="overview(selected, primary)">
         <h3>
           {{ l("overviewLabel")
@@ -305,12 +733,20 @@ function print() {
           {{ l("reason")
           }}<span v-if="bilingual" lang="en">{{ en("reason") }}</span>
         </h3>
-        <p v-if="reason">{{ reason }}</p>
+        <div v-if="reason" :class="{ pair: bilingual }">
+          <p>{{ primary === "en" ? reports.custom.reason : reason }}</p>
+          <p v-if="bilingual" lang="en">{{ reports.custom.reason }}</p>
+        </div>
         <template v-if="ep"
           ><strong
-            >{{ auto ? l(auto.titleKey) : ep.title
-            }}<span v-if="auto && bilingual" lang="en">{{
-              en(auto.titleKey)
+            >{{
+              auto?.titleKey
+                ? l(auto.titleKey)
+                : primary === "en"
+                  ? reports.custom.title
+                  : ep.title
+            }}<span v-if="bilingual" lang="en">{{
+              auto?.titleKey ? en(auto.titleKey) : reports.custom.title
             }}</span></strong
           >
           <p>
@@ -320,8 +756,18 @@ function print() {
             }}</span>
             · {{ ep.startDate }} {{ ep.endDate }}
           </p>
-          <p v-if="ep.description">{{ ep.description }}</p>
-          <p v-if="ep.ownerNotes">{{ ep.ownerNotes }}</p></template
+          <template
+            v-for="([source, english], index) in [
+              [ep.description, reports.custom.description],
+              [ep.ownerNotes, reports.custom.owner],
+            ]"
+            :key="index"
+          >
+            <div v-if="source" :class="{ pair: bilingual }">
+              <p>{{ primary === "en" ? english : source }}</p>
+              <p v-if="bilingual" lang="en">{{ english }}</p>
+            </div>
+          </template></template
         >
       </section>
       <template v-for="block in blocks.slice(0, 3)" :key="block.key"
@@ -367,8 +813,16 @@ function print() {
       </section>
       <template
         v-for="item in [
-          { key: 'medicalHistory', text: past },
-          { key: 'followup', text: questions },
+          {
+            key: 'medicalHistory',
+            text: past,
+            english: reports.custom.medicalHistory,
+          },
+          {
+            key: 'followup',
+            text: questions,
+            english: reports.custom.followup,
+          },
         ]"
         :key="item.key"
         ><section v-if="item.text">
@@ -376,7 +830,10 @@ function print() {
             {{ l(item.key)
             }}<span v-if="bilingual" lang="en">{{ en(item.key) }}</span>
           </h3>
-          <p>{{ item.text }}</p>
+          <div :class="{ pair: bilingual }">
+            <p>{{ primary === "en" ? item.english : item.text }}</p>
+            <p v-if="bilingual" lang="en">{{ item.english }}</p>
+          </div>
         </section></template
       >
       <section v-if="reports.main.docs.length">
@@ -389,14 +846,32 @@ function print() {
           <p v-if="reports.english" lang="en">{{ reports.english.docs[i] }}</p>
         </div>
       </section>
+      <p v-if="aiCount" lang="en">
+        Includes AI-assisted translation. Refer to the original records for
+        exact wording.
+      </p>
       <div class="pair disclaimer">
         <p>{{ l("source") }} {{ l("review") }}</p>
         <p v-if="bilingual" lang="en">{{ en("source") }} {{ en("review") }}</p>
       </div>
     </article>
     <div class="no-print">
+      <label v-if="changes.length" class="check mt-5"
+        ><input type="checkbox" v-model="remember" :disabled="saving" />{{
+          tr(
+            "核對後為這隻貓記住手動修改的譯文",
+            "Remember my edits for this cat after review",
+          )
+        }}
+        ({{ changes.length }})</label
+      >
       <label class="check mt-5"
-        ><input type="checkbox" v-model="confirmed" />{{
+        ><input
+          type="checkbox"
+          :checked="confirmed || saving"
+          @change="approve"
+          :disabled="running || saving || s.busy"
+        />{{
           tr("已核對摘要與原文", "I reviewed the summary and source text")
         }}</label
       >
@@ -421,6 +896,17 @@ function print() {
 </template>
 
 <style scoped>
+.ai-review {
+  margin-block: 1rem;
+}
+.translations {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+.translations label {
+  display: block;
+  margin-top: 12px;
+}
 .back {
   margin: 8px 0 14px;
 }

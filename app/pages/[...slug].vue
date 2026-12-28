@@ -15,6 +15,7 @@ import {
   Check,
   Cat,
 } from "@lucide/vue";
+import DuplicateReview from "../components/DuplicateReview.vue";
 import { useHealth, repo } from "../store";
 definePageMeta({ key: "health-shell" });
 const s = useHealth(),
@@ -41,7 +42,8 @@ function net() {
 onMounted(() => {
   window.addEventListener("online", net);
   window.addEventListener("offline", net);
-  s.run(async () => {});
+  if (repo.trial && !s.ready) void s.openTrial();
+  else void s.run(async () => {});
 });
 onUnmounted(() => {
   window.removeEventListener("online", net);
@@ -69,6 +71,33 @@ function toggle() {
       d.settings.locale = s.lang === "en" ? "zh-TW" : "en";
     }),
   );
+}
+const previewTab =
+  repo.trial && new URLSearchParams(location.search).get("preview") === "1";
+const closeHint = ref(false);
+function finishPreview() {
+  window.close();
+  closeHint.value = true;
+}
+function signIn() {
+  location.assign(s.lang === "en" ? "/?login=1&lang=en" : "/?login=1");
+}
+function resetTrial() {
+  if (
+    !s.ready ||
+    confirm(
+      tr(
+        "重新載入最新公開紀錄？本次新增的內容與修改都會清除。",
+        "Reload the latest shared records? All changes made during this demo will be discarded.",
+      ),
+    )
+  ) {
+    location.replace(
+      "/?demo=1" +
+        (previewTab ? "&preview=1" : "") +
+        (s.lang === "en" ? "&lang=en" : ""),
+    );
+  }
 }
 function update() {
   if (
@@ -116,7 +145,7 @@ function update() {
           <Languages />{{ tr("English", "繁體中文") }}
         </button>
         <button
-          v-if="!$pwa?.isPWAInstalled"
+          v-if="!repo.trial && !repo.member && !$pwa?.isPWAInstalled"
           :aria-label="tr('安裝應用程式', 'Install app')"
           class="install"
           @click="
@@ -136,8 +165,38 @@ function update() {
         /></NuxtLink>
       </div>
     </header>
+    <DuplicateReview v-if="s.review" />
     <main tabindex="-1">
-      <div v-if="offline" class="banner">
+      <aside v-if="repo.trial" class="trial-bar">
+        <div>
+          <strong>{{
+            tr("互動體驗 · 公開紀錄副本", "Demo · Copies of shared records")
+          }}</strong>
+          <small>{{
+            tr(
+              "修改只留在此分頁，重新整理即還原。請勿輸入真實病歷。",
+              "Changes last until reload. Use fictional records only.",
+            )
+          }}</small>
+        </div>
+        <button :disabled="s.busy" @click="resetTrial">
+          {{ tr("還原公開紀錄", "Reset demo") }}
+        </button>
+        <button v-if="previewTab" class="primary" @click="finishPreview">
+          {{ tr("關閉預覽", "Close preview") }}
+        </button>
+        <small v-if="closeHint">{{
+          tr(
+            "請關閉此分頁，回到原本的管理畫面。",
+            "Close this tab to return to management.",
+          )
+        }}</small>
+        <button v-if="!previewTab" class="primary" @click="signIn">
+          {{ tr("會員登入", "Sign in") }}
+        </button>
+      </aside>
+      <MemberTools v-if="repo.member" />
+      <div v-if="offline && !repo.member" class="banner">
         <WifiOff />{{
           tr(
             "目前處於離線模式，仍可查看與新增本機紀錄。",
@@ -157,7 +216,15 @@ function update() {
         }}
       </button>
       <div v-if="s.error" role="alert" class="alert" @click="s.error = ''">
-        {{ t(s.error) }} ×
+        {{
+          repo.trial && !s.ready
+            ? tr(
+                "展示載入失敗，請檢查連線並按「還原公開紀錄」重試。",
+                "Unable to load the demo. Check the connection and reset to retry.",
+              )
+            : t(s.error)
+        }}
+        ×
       </div>
       <div v-if="s.notice" class="toast" role="status">
         <Check />{{ t(s.notice) }}
@@ -165,6 +232,14 @@ function update() {
       <div v-if="!s.ready" class="p-8">
         {{ s.error ? "OMO HEALTH" : t("loading") }}
       </div>
+      <p v-else-if="repo.trial && !s.pet" role="status">
+        {{
+          tr(
+            "目前沒有公開紀錄可供體驗。",
+            "No shared records are available for the demo.",
+          )
+        }}
+      </p>
       <ProfilePanel v-else-if="s.creating" key="new-profile" fresh />
       <template v-else-if="!s.pet">
         <section class="intro">
@@ -184,7 +259,12 @@ function update() {
               }}
             </p>
             <div class="actions">
-              <button class="primary" :disabled="s.busy" @click="s.start()">
+              <button
+                v-if="!repo.member"
+                class="primary"
+                :disabled="s.busy"
+                @click="s.start()"
+              >
                 {{ tr("體驗展示模式", "Try the demo") }}<ArrowRight /></button
               ><button class="outline" @click="s.creating = true">
                 <Cat />{{ tr("建立貓咪檔案", "Create cat profile") }}
@@ -210,7 +290,9 @@ function update() {
             />
             {{ s.pet.name }}　/　{{ tr("健康手帳", "Health journal") }}
           </div>
-          <small v-if="s.pet.isDemo" class="badge">DEMO / SYNTHETIC DATA</small>
+          <small v-if="s.pet.isDemo && !repo.trial" class="badge"
+            >DEMO / SYNTHETIC DATA</small
+          >
         </div>
 
         <ProfilePanel v-if="part === 'settings'" /><template v-else>
@@ -230,8 +312,52 @@ function update() {
       </template>
       <footer>
         <ShieldCheck />
-        <div>{{ t("privacy") }}<br />{{ t("safety") }}</div>
+        <div>
+          <template v-if="!repo.trial">{{ t("privacy") }}<br /></template
+          >{{ t("safety") }}
+        </div>
       </footer>
     </main>
   </div>
 </template>
+
+<style scoped>
+.trial-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  background: #e5efe6;
+  color: #244e41;
+  border-radius: 16px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+.trial-bar div {
+  flex: 1 1 240px;
+}
+.trial-bar small {
+  display: block;
+  font-size: 0.88rem;
+}
+.trial-bar button,
+.trial-bar a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.trial-bar button:not(.primary) {
+  background: white;
+}
+.trial-bar a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media print {
+  .trial-bar {
+    display: none;
+  }
+}
+</style>

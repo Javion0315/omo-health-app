@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { duplicateGroups } from "../../domain/duplicates";
 import { describe } from "../../domain/clinical";
 import { useHealth, link } from "../store";
 import { today, uid, now, type Episode } from "../../domain/model";
@@ -48,11 +49,17 @@ async function save(a: Episode, erase = false) {
     erase,
   );
   if (!s.error) {
+    s.missingStatus.delete(a.id);
     draft.value = undefined;
     if (erase) await navigateTo("/timeline");
   }
 }
 const index = computed(() => new Map(s.rows.map((e, i) => [e.id, { e, i }])));
+function repeatedWeight(a: Episode) {
+  return duplicateGroups(
+    related(a).filter((e) => e.category === "weight"),
+  )[0]?.[0]?.id;
+}
 function related(a: Episode) {
   return a.relatedEventIds
     .map((id) => index.value.get(id)!)
@@ -132,7 +139,13 @@ function follow(a: Episode) {
             maxlength="160" /></label
         ><label
           >{{ tr("追蹤狀態", "Tracking status")
-          }}<select v-model="draft.status">
+          }}<small v-if="s.missingStatus.has(draft.id)">{{
+            tr(
+              "原狀態未公開，請為副本選擇狀態。",
+              "Original status not shared. Choose one for this copy.",
+            )
+          }}</small
+          ><select v-model="draft.status">
             <option
               v-for="k in ['ongoing', 'improving', 'closed']"
               :key="k"
@@ -186,7 +199,11 @@ function follow(a: Episode) {
         >
         <p>
           {{ a.startDate }} {{ a.endDate }} ·
-          {{ t(s.automatic.has(a.id) ? "autoGroup" : a.status) }}
+          {{
+            s.missingStatus.has(a.id)
+              ? tr("狀態未公開", "Status not shared")
+              : t(s.automatic.has(a.id) ? "autoGroup" : a.status)
+          }}
         </p>
         <p v-if="s.automatic.has(a.id)">
           {{ t(s.automatic.get(a.id)!.reason) }} ·
@@ -210,6 +227,17 @@ function follow(a: Episode) {
               tr("匯出此次病程摘要", "Export episode summary")
             }}</NuxtLink>
           </div>
+          <NuxtLink
+            v-if="repeatedWeight(a)"
+            class="textlink"
+            :to="{ path: '/records', query: { review: repeatedWeight(a) } }"
+            >{{
+              tr(
+                "同日體重可能重複，前往核對",
+                "Review possible duplicate weights",
+              )
+            }}</NuxtLink
+          >
           <div class="track" v-for="e in related(a).reverse()" :key="e.id">
             <small>{{ s.date(e) }} · {{ e.timezone }}</small
             ><NuxtLink :to="link(e)">{{ s.title(e) }}</NuxtLink>

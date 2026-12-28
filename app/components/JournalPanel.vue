@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryReview from "./HistoryReview.vue";
 import { Plus, ArrowDownUp } from "@lucide/vue";
 import { cats, filterRows, type EventRow } from "../../domain/model";
 
@@ -129,6 +130,7 @@ function reset() {
         >{{ log ? tr("歷史紀錄", "History") : t("full") }}</NuxtLink
       >
     </div>
+    <HistoryReview v-if="log" :key="s.pet?.id" />
     <CalendarPanel v-if="log && view !== 'all'" /><EpisodePanel
       v-else-if="!med && view !== 'all'"
     /><template v-else>

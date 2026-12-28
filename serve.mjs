@@ -1,7 +1,16 @@
 import http from "node:http";
 import fs from "node:fs";
 import { resolve, relative, isAbsolute, extname } from "node:path";
-const root = resolve(".output/public");
+const hosted = process.argv.includes("--cloud");
+const root = resolve(hosted ? ".local-model/cloud/public" : ".output/public");
+if (hosted && !fs.existsSync(resolve(root, "index.html")))
+  throw Error("Run pnpm build:cloud first");
+const portal = process.argv.includes("--members")
+  ? (await import("./infrastructure/members.mjs")).members(
+      resolve(".omo-private"),
+      "http://127.0.0.1:4180",
+    )
+  : null;
 const config = JSON.parse(
   fs.readFileSync(new URL("./vercel.json", import.meta.url), "utf8"),
 );
@@ -22,28 +31,30 @@ const types = {
 };
 http
   .createServer(async (req, res) => {
-    if (req.url.split("?")[0] === "/api/organize") {
+    if (hosted) {
       if (
-        req.method !== "POST" ||
-        req.headers["transfer-encoding"] ||
-        Number(req.headers["content-length"] || 0) > 2048
-      ) {
-        res.writeHead(400, { "Cache-Control": "no-store" }).end();
-        return;
-      }
-      const { default: api } = await import("./api/organize.ts");
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const reply = await api.fetch(
-        new Request("http://localhost" + req.url, {
-          method: "POST",
-          headers: req.headers,
-          body: Buffer.concat(chunks),
-        }),
-      );
-      res
-        .writeHead(reply.status, Object.fromEntries(reply.headers))
-        .end(await reply.text());
+        !["localhost:3000", "127.0.0.1:3000"].includes(req.headers.host) ||
+        req.url.startsWith("/api/")
+      )
+        return res.writeHead(403).end();
+    }
+    if (portal) {
+      if (req.headers.host !== "127.0.0.1:4180")
+        return res.writeHead(403).end();
+      if (req.url === "/member") return portal(req, res);
+      const url = req.url.split("?")[0];
+      if (
+        (!/^\/(?:(?:records|medical)(?:\/(?:new|[a-f0-9-]{36}))?|timeline|settings|vet-visit)?\/?$/.test(
+          url,
+        ) &&
+          !/^\/(?:_nuxt|icons|semantic)\/[\w.-]+(?:\/[\w.-]+)*$/.test(url) &&
+          url !== "/omo.webp") ||
+        url.split("/").includes("..")
+      )
+        return res.writeHead(404).end();
+    }
+    if (req.url.split("?")[0] === "/api/organize") {
+      res.writeHead(410, { "Cache-Control": "private, no-store" }).end();
       return;
     }
     if (req.url.split("?")[0] === "/api/demo") {
@@ -105,6 +116,17 @@ http
         return;
       }
     }
+    if (portal) {
+      headers["Permissions-Policy"] =
+        "microphone=(self), geolocation=(), camera=()";
+      headers["Cache-Control"] = "no-store";
+      headers["X-Frame-Options"] = "DENY";
+    }
+    if (hosted) {
+      headers["Permissions-Policy"] =
+        "microphone=(self), geolocation=(), camera=(self)";
+      headers["X-Frame-Options"] = "DENY";
+    }
     res.writeHead(200, {
       ...headers,
       "Content-Type": types[extname(path)] || "application/octet-stream",
@@ -112,4 +134,4 @@ http
     if (req.method === "HEAD") res.end();
     else fs.createReadStream(path).pipe(res);
   })
-  .listen(4173, "127.0.0.1");
+  .listen(hosted ? 3000 : portal ? 4180 : 4173, "127.0.0.1");

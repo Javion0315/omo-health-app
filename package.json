@@ -8,14 +8,17 @@
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "node prepare-model.mjs && node prepare-vision.mjs && nuxt dev",
-    "model": "node prepare-model.mjs && node prepare-vision.mjs",
-    "build": "node prepare-model.mjs && node prepare-vision.mjs && nuxt generate && node headers.mjs",
+    "dev": "node prepare-model.mjs && node prepare-vision.mjs && node prepare-translation.mjs && nuxt dev",
+    "model": "node prepare-model.mjs && node prepare-vision.mjs && node prepare-translation.mjs",
+    "build": "node prepare-model.mjs && node prepare-vision.mjs && node prepare-translation.mjs && nuxt generate && node headers.mjs",
     "preview": "node --env-file-if-exists=.env.local serve.mjs",
     "lint": "eslint api app domain infrastructure tests",
     "typecheck": "nuxt typecheck",
     "test": "vitest run tests/unit",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "build:cloud": "node cloud-build.mjs",
+    "cloud": "node serve.mjs --cloud",
+    "members": "node serve.mjs --members"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.2",
@@ -25,15 +28,18 @@
     "@lucide/vue": "^1.94.0",
     "@nuxtjs/i18n": "^10.8.0",
     "@pinia/nuxt": "^1.0.4",
+    "@supabase/supabase-js": "^2.121.0",
     "@vite-pwa/nuxt": "^2.0.5",
     "dexie": "^4.4.7",
     "nuxt": "^4.7.1",
     "onnxruntime-web": "1.31.1",
+    "pdfjs-dist": "^6.5.438",
     "pinia": "^4.1.1",
     "vue": "^3.5.48",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^24.19.5",

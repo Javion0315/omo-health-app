@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { breedName } from "../../domain/translation";
+import { cloud } from "../../infrastructure/cloud";
 import { makeAvatar } from "../../infrastructure/avatar";
 import { Camera } from "@lucide/vue";
 import { useHealth, repo } from "../store";
@@ -8,6 +10,7 @@ const props = defineProps<{ fresh?: boolean }>();
 const s = useHealth(),
   { tr, t } = s;
 const p = ref(props.fresh ? blankPet() : structuredClone(s.pet!));
+const englishBreed = computed(() => breedName(p.value.breed ?? ""));
 const choosing = ref(false),
   photoError = ref(""),
   picker = ref<HTMLInputElement>();
@@ -84,8 +87,8 @@ function upload(e: Event) {
     file &&
     confirm(
       tr(
-        "以備份取代所有本機資料及展示資料？",
-        "Replace all local and demo data with this backup?",
+        "以備份取代此空間所有資料及附件？若想保留現有會員紀錄，請取消並改用上方合併功能。",
+        "Replace all records and files here? To keep existing member records, cancel and merge instead.",
       ),
     )
   )
@@ -99,7 +102,14 @@ function upload(e: Event) {
 }
 function clearAll() {
   if (
-    confirm(tr("清除全部本機資料？", "Erase all local records?")) &&
+    confirm(
+      cloud
+        ? tr(
+            "刪除此帳號的雲端日誌和所有原件？",
+            "Delete this account’s cloud journal and all files?",
+          )
+        : tr("清除全部本機資料？", "Erase all local records?"),
+    ) &&
     confirm(
       tr(
         "包含個人檔案和附件，無法復原。確定？",
@@ -141,6 +151,14 @@ function reset() {
           tr(
             "個人空間已達 20 隻貓咪上限。",
             "You've reached the limit of 20 personal cat profiles.",
+          )
+        }}
+      </p>
+      <p v-else-if="repo.trial" class="mt-3">
+        {{
+          tr(
+            "可新增範例貓咪，還原後會一起清除。",
+            "You can add sample cats. Reset removes them too.",
           )
         }}
       </p>
@@ -227,8 +245,13 @@ function reset() {
           >{{ t("name") }} *<input v-model="p.name" required maxlength="160"
         /></label>
         <label
-          >{{ t("breed") }}<input v-model="p.breed" maxlength="160"
-        /></label>
+          >{{ t("breed") }}<input v-model="p.breed" maxlength="160" /><small
+            v-if="englishBreed"
+            aria-live="polite"
+            >{{ tr("英文摘要", "English summary") }} ·
+            <span lang="en">{{ englishBreed }}</span></small
+          ></label
+        >
         <label
           >{{ t("birthDate")
           }}<input v-model="p.birthDate" type="date" :max="now().slice(0, 10)"
@@ -260,8 +283,14 @@ function reset() {
         ><NuxtLink v-else to="/">{{ t("cancel") }}</NuxtLink>
       </div>
     </form>
-    <section v-if="!fresh" class="panel mt-5">
-      <h2>{{ tr("本機資料", "Local storage") }}</h2>
+    <section v-if="!fresh && !repo.trial" class="panel mt-5">
+      <h2>
+        {{
+          cloud
+            ? tr("同步與備份", "Sync and backup")
+            : tr("本機資料", "Local storage")
+        }}
+      </h2>
       <p class="my-3">
         {{ tr("附件", "Attachments") }}
         {{ (s.data.files.reduce((n, f) => n + f.size, 0) / MB).toFixed(2) }} /
@@ -270,10 +299,15 @@ function reset() {
       </p>
       <p>
         {{
-          tr(
-            "裝置遺失或清除網站資料可能導致紀錄遺失。不同瀏覽器與安裝方式可能使用不同儲存空間，資料不會自動同步。請定期備份並妥善保護備份檔，內含所有檔案與未加密的敏感資訊。",
-            "Device loss or clearing site data may erase records. Browsers and installations may use separate storage without sync. Back up regularly and protect backups containing all files and unencrypted sensitive data.",
-          )
+          cloud
+            ? tr(
+                "私人日誌和原件加密後同步至 Supabase。等待同步的修改只存在此裝置。請妥善保存解鎖碼。匯出的 JSON 未加密，內含全部原件。",
+                "Private records and files sync encrypted to Supabase. Pending changes are device-only. Keep your key safe. JSON backups include all files without encryption.",
+              )
+            : tr(
+                "裝置遺失或清除網站資料可能導致紀錄遺失。不同瀏覽器與安裝方式可能使用不同儲存空間，資料不會自動同步。請定期備份並妥善保護備份檔，內含所有檔案與未加密的敏感資訊。",
+                "Device loss or clearing site data may erase records. Browsers and installations may use separate storage without sync. Back up regularly and protect backups containing all files and unencrypted sensitive data.",
+              )
         }}
       </p>
       <div class="actions">
@@ -291,12 +325,16 @@ function reset() {
         /></label>
       </div>
       <div class="actions">
-        <button class="primary" @click="s.pet?.isDemo ? personal() : s.start()">
+        <button
+          v-if="!repo.member"
+          class="primary"
+          @click="s.pet?.isDemo ? personal() : s.start()"
+        >
           {{
             s.pet?.isDemo
               ? tr("使用個人檔案", "Personal profile")
               : tr("展示模式", "Try demo")
-          }}</button><button @click="reset">
+          }}</button><button v-if="!repo.member" @click="reset">
           {{ tr("重設展示資料", "Reset demo") }}</button
         ><button class="danger" @click="clearAll">
           {{ tr("清除所有資料", "Erase all data") }}

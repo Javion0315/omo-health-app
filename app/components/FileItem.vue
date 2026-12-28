@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { label } from "../../domain/words";
 import { Download, Trash2, FileText } from "@lucide/vue";
 import { options, type FileRow } from "../../domain/model";
 import { useHealth } from "../store";
 const props = defineProps<{
   file: FileRow;
+  displayLang?: "zh-TW" | "en";
   editable?: boolean;
   vomit?: boolean;
   appearance?: string;
@@ -44,7 +46,14 @@ onUnmounted(() => URL.revokeObjectURL(url));
         ><Download />{{ file.filename }}</a
       >
       <small v-if="failed">{{
-        s.tr("無法預覽，請下載開啟。", "Preview unavailable. Download to open.")
+        displayLang === "en"
+          ? "Preview unavailable. Download to open."
+          : displayLang === "zh-TW"
+            ? "無法預覽，請下載開啟。"
+            : s.tr(
+                "無法預覽，請下載開啟。",
+                "Preview unavailable. Download to open.",
+              )
       }}</small>
       <select
         v-if="editable"
@@ -55,7 +64,11 @@ onUnmounted(() => URL.revokeObjectURL(url));
         <option v-for="k in options.documentType" :key="k" :value="k">
           {{ s.t(k) }}
         </option></select
-      ><small v-else>{{ s.t(file.documentType) }}</small>
+      ><small v-else>{{
+        displayLang
+          ? label(file.documentType, displayLang)
+          : s.t(file.documentType)
+      }}</small>
     </div>
     <button
       v-if="editable"

@@ -1,0 +1,9 @@
+# Local synthetic benchmark
+With Node 24 and the project dependencies and public model assets installed, run node evaluation/run.mjs --dev then node evaluation/run.mjs. The answer key is SHA-256 locked before inference. Each group uses pairs 1,6,11,… for development. The remaining pairs are an internal check, not independently blinded. The author knows the 100 paired examples. Never extrapolate to patients.
+A: original lexical. B: original + MiniLM. C: current quick note plus the separate batch review path where two or more distinct events are detected. Compare the ordered class list exactly on affirmative sentences, including all multi-event sentences. Negative (-) expects no positive suggestion, uncertain (?) expects an explicit uncertainty flag without a suggestion, conflict (!) expects a nonzero difference. Count is scored only with an expected count and vomit label, sequence only where specified, F food (including undigested), L liquid. No scoring of translation, dictation, timing, images, or medical risk.
+
+## Follow-up checks
+
+The original results.json and results.csv are historical. Current runs of node evaluation/run.mjs use results-current.json and results-current.csv. All 200 sentences are now regression cases. Rules were informed by reviewing errors across both splits. The legacy test split is no longer held out.
+
+Run node evaluation/run.mjs --followup for the separate 20 synthetic pairs in followup.tsv. All 40 sentences are evaluated. Labels were fixed after implementing the changes and before scoring. This set is authored internally and not blinded. The two languages represent paired scenarios, not 40 independent caregivers. The 24 casual observations and six multi-event observations form the 30 affirmative cases. No sequence cases are in this set. A 0/0 result means that metric was not evaluated.

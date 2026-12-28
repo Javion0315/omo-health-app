@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { parseDate } from "@internationalized/date";
 import { ArrowRight, ChevronRight, Plus, ClipboardList } from "@lucide/vue";
-import { useHealth, icons } from "../store";
+import { useHealth } from "../store";
 import { age } from "../../domain/observations";
-import { today, sourceDay, kg } from "../../domain/model";
+import { wall, today, sourceDay, kg } from "../../domain/model";
 const s = useHealth(),
   { t, tr } = s;
 const weights = computed(() => s.rows.filter(kg)),
@@ -10,11 +11,24 @@ const weights = computed(() => s.rows.filter(kg)),
 const weekly = computed(
   () =>
     s.rows.filter((e) => {
+      if (e.occurredAt.length === 10) {
+        const day = wall(new Date().toISOString(), e.timezone).slice(0, 10);
+        return (
+          e.occurredAt <= day &&
+          e.occurredAt >= parseDate(day).subtract({ days: 6 }).toString()
+        );
+      }
       const diff = Date.now() - Date.parse(e.occurredAt);
       return diff >= 0 && diff < 604800000;
     }).length,
 );
-const quick = ["symptom", "feeding", "medication", "medical_visit"] as const;
+const composer = ref<{ canLeave: () => boolean }>();
+function changePet(id: string) {
+  if (composer.value?.canLeave()) s.switchPet(id);
+}
+function createPet() {
+  if (composer.value?.canLeave()) s.creating = true;
+}
 </script>
 <template>
   <div class="heading">
@@ -24,12 +38,12 @@ const quick = ["symptom", "feeding", "medication", "medical_visit"] as const;
     >
   </div>
   <div v-if="!s.pet!.isDemo" class="actions mb-5">
-    <PetSwitcher class="w-full" @choose="s.switchPet" />
+    <PetSwitcher class="w-full" @choose="changePet" />
     <button
       class="outline"
       v-if="s.personalPets.length < 20"
       :disabled="s.busy"
-      @click="s.creating = true"
+      @click="createPet"
     >
       ＋ {{ tr("新增貓咪", "Add cat") }}
     </button>
@@ -73,16 +87,7 @@ const quick = ["symptom", "feeding", "medication", "medical_visit"] as const;
       </div>
     </div>
   </section>
-  <h2 class="mt-7 mb-3">{{ tr("快速記錄", "Quick entry") }}</h2>
-  <div class="quick">
-    <NuxtLink
-      v-for="k in quick"
-      :key="k"
-      :to="k === 'medical_visit' ? '/medical/new' : '/records/new?cat=' + k"
-      ><i :class="k"><component :is="icons[k]" /></i
-      >{{ k === "feeding" ? tr("日常", "Daily") : t(k) }}<Plus
-    /></NuxtLink>
-  </div>
+  <HomeNote ref="composer" :key="s.pet!.id" />
   <h2 class="mt-7">{{ tr("今日健康觀察", "Today’s observations") }}</h2>
   <ObservationGrid
     :rows="s.rows.filter((e) => sourceDay(e) === today())"

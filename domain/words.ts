@@ -1,10 +1,19 @@
 import { type EventRow } from "./model";
+import { visitName } from "./care";
 const words: Record<string, string> = {
   cat: "貓|Cat",
   autoGroup:
     "自動整理・關聯待核對|Automatically grouped · Association unverified",
+  temperatureC: "體溫（°C）|Temperature (°C)",
+  customSymptom: "自訂症狀|Custom symptom",
+  sameDayWeight:
+    "同一隻貓當日只有一次就醫，自動帶入當天體重|Same-day weight matched to this cat’s only visit that day",
   linkedGroup: "依已連結的紀錄整理|Grouped by existing links",
   matchedGroup: "72 小時內有相符的症狀|Matching symptoms within 72 hours",
+  vaccineVisit: "疫苗接種|Vaccination",
+  firstVisit: "初診|First visit",
+  checkup: "健康檢查|Checkup",
+  singleVisit: "依就醫紀錄整理|Based on the visit record",
   visitGroup: "就醫相關紀錄|Visit records",
   ongoing: "追蹤中|Ongoing",
   improving: "改善中|Improving",
@@ -178,7 +187,7 @@ const words: Record<string, string> = {
   docs: "原始附件索引|Supporting documents",
   sources: "來源事件|Source events",
   source:
-    "飼主紀錄，未經獸醫師驗證。自由文字保留原文，未經翻譯。|Caregiver report, not verified by a veterinarian. Free text is untranslated.",
+    "飼主紀錄，未經獸醫師驗證。英文依本機詞彙與飼主修訂整理，未翻譯處保留原文。|Caregiver report, not verified by a veterinarian. English uses local terminology and caregiver edits. Untranslated text is marked.",
   unknown: "未記錄|Not recorded",
   overviewLabel:
     "病程重點（依勾選紀錄統計，非發作次數）|Highlights (selected records, not symptom frequency)",
@@ -200,13 +209,19 @@ export function title(e: EventRow, l: Lang) {
   const t = (k: string) => label(k, l);
   switch (e.category) {
     case "symptom":
-      return t(e.details.symptomType);
-    case "medical_visit":
-      return (
-        e.details.clinicName +
-        " · " +
-        (e.details.visitType ? t(e.details.visitType) : t("medical_visit"))
-      );
+      return e.details.customSymptom || t(e.details.symptomType);
+    case "medical_visit": {
+      const name = visitName(e);
+      return [
+        e.details.clinicName,
+        name.key
+          ? t(name.key)
+          : name.text || (!e.details.visitType ? t("medical_visit") : ""),
+        e.details.visitType ? t(e.details.visitType) : "",
+      ]
+        .filter((s, i, a) => s && a.indexOf(s) === i)
+        .join(" · ");
+    }
     case "weight":
       return t("weight") + " · " + e.details.weightValue + " " + e.details.unit;
     case "medication":
