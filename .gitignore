@@ -16,7 +16,7 @@ omo-health.json
 public/semantic/
 node-compile-cache/
 
-/AI-for-Pets/*-V2.*
+/AI-for-Pets/
 /.omo-private/
 
 /supabase/client.json

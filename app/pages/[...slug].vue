@@ -15,6 +15,7 @@ import {
   Check,
   Cat,
 } from "@lucide/vue";
+import { deviceJournal } from "../../infrastructure/cloud";
 import DuplicateReview from "../components/DuplicateReview.vue";
 import { useHealth, repo } from "../store";
 definePageMeta({ key: "health-shell" });
@@ -179,6 +180,9 @@ function update() {
             )
           }}</small>
         </div>
+        <button v-if="!previewTab" class="primary" @click="signIn">
+          {{ tr("會員登入", "Sign in") }}
+        </button>
         <button :disabled="s.busy" @click="resetTrial">
           {{ tr("還原公開紀錄", "Reset demo") }}
         </button>
@@ -191,7 +195,18 @@ function update() {
             "Close this tab to return to management.",
           )
         }}</small>
-        <button v-if="!previewTab" class="primary" @click="signIn">
+      </aside>
+      <aside v-if="deviceJournal" class="trial-bar">
+        <div>
+          <strong>{{ tr("舊版本機日誌", "Previous local journal") }}</strong>
+          <small>{{
+            tr(
+              "僅存於此瀏覽器。可從設定匯出完整備份。",
+              "Stored only in this browser. Export a full backup in Settings.",
+            )
+          }}</small>
+        </div>
+        <button class="primary" @click="signIn">
           {{ tr("會員登入", "Sign in") }}
         </button>
       </aside>
@@ -354,6 +369,15 @@ function update() {
 .trial-bar a {
   text-decoration: underline;
   text-underline-offset: 4px;
+}
+@media (max-width: 600px) {
+  .trial-bar > div {
+    flex-basis: 100%;
+  }
+  .trial-bar button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
 }
 @media print {
   .trial-bar {

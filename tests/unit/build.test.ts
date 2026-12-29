@@ -26,6 +26,12 @@ afterEach(() => {
 const html =
   '<html><head><script>window.demo = "synthetic";</script></head><body>Demo</body></html>';
 
+it("deploys the member build on Vercel so guests can sign in", () => {
+  const config = JSON.parse(readFileSync("vercel.json", "utf8"));
+  expect(config.buildCommand.split(" ").at(-1)).toBe("build:cloud");
+  expect(config.outputDirectory).toBe(".output/public");
+});
+
 describe("static CSP build", () => {
   it("hashes exact inline bytes and preserves security directives", () => {
     const result = injectCsp(html);

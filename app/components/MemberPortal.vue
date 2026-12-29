@@ -395,8 +395,15 @@ onUnmounted(() => {
               {{ signup ? t("返回登入", "Sign in") : t("註冊帳號", "Sign up") }}
             </button>
           </div>
+          <a
+            v-if="cloud && !signup"
+            class="local-journal"
+            href="/settings?local=1"
+          >
+            {{ t("開啟舊版本機日誌", "Open previous local journal") }}
+          </a>
           <button
-            v-else
+            v-if="!cloud"
             type="button"
             @click="send('register', { user: name, password: pw })"
           >
@@ -842,6 +849,13 @@ input:focus-visible {
 }
 .entry .primary:hover {
   background: #193b31;
+}
+.local-journal {
+  align-self: center;
+  text-align: center;
+  padding: 10px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .switch {
   margin-top: 20px;

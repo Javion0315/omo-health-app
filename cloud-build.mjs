@@ -23,4 +23,5 @@ if (result.status !== 0) process.exit(result.status ?? 1);
 const index = fs.readFileSync(".output/public/index.html", "utf8");
 if (!index.includes("connect-src 'self' " + url + ";"))
   throw Error("Unexpected cloud origin");
-fs.cpSync(".output/public", ".local-model/cloud/public", { recursive: true });
+if (!process.env.VERCEL)
+  fs.cpSync(".output/public", ".local-model/cloud/public", { recursive: true });

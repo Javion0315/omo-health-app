@@ -14,8 +14,17 @@ import { uid, petSchema, type EventRow } from "../domain/model";
 import { recoveryKey, seal, unseal } from "./sealed";
 import { card, digestOf, type Card } from "./vault";
 
-const config = import.meta.env.VITE_OMO_CLOUD as unknown as
+const publicConfig = import.meta.env.VITE_OMO_CLOUD as unknown as
   { url: string; key: string } | undefined;
+// Explicitly open the pre-membership IndexedDB journal without starting Auth.
+export const deviceJournal =
+  !!publicConfig &&
+  typeof location !== "undefined" &&
+  location.port !== "4180" &&
+  location.pathname === "/settings" &&
+  location.search === "?local=1" &&
+  !location.hash;
+const config = deviceJournal ? undefined : publicConfig;
 const storage =
   typeof window !== "undefined" &&
   config &&
@@ -127,7 +136,9 @@ export async function cloudView(): Promise<MemberView> {
     admin,
     items: [],
     samples: [],
-    digest: (await publicHead())?.rev ?? "",
+    // Only showcase administration needs a publication revision. Sign-in
+    // must not wait for public storage or its retries.
+    digest: admin && user ? ((await publicHead())?.rev ?? "") : "",
   };
 }
 const publicProfile = petSchema

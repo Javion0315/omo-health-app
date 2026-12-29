@@ -28,4 +28,11 @@ jobs:
           CI: "true"
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
+      - name: Check Vercel member build and sign-in on mobile and desktop
+        run: |
+          pnpm build:cloud
+          pnpm exec playwright test --config playwright.cloud.config.ts
+        env:
+          VERCEL: "1"
+          VERCEL_ENV: production
       - run: pnpm audit
