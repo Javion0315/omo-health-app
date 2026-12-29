@@ -576,6 +576,30 @@ article h3 {
   background: var(--forest);
   color: white;
 }
+@keyframes save-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.saving-progress {
+  pointer-events: none;
+}
+.save-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex: none;
+  margin-inline-end: 0.4em;
+  vertical-align: -0.15em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .save-spinner {
+    animation: save-spin 0.75s linear infinite;
+  }
+}
 @media (max-width: 1060px) {
   .shell {
     padding-left: 208px;

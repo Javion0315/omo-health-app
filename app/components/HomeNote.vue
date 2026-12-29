@@ -605,7 +605,7 @@ function save() {
           class="primary save"
           :disabled="s.busy || loading || targetMissing || items.some(needs)"
         >
-          {{ tr("確認並儲存", "Confirm and save") }}
+          {{ s.saving ? s.t("saving") : tr("確認並儲存", "Confirm and save") }}
         </button>
       </template>
       <div class="between">

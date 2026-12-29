@@ -137,7 +137,9 @@ function save() {
               list.some((d) => d.kind === 'unknown' || !d.notes.trim())
             "
           >
-            {{ tr("全部儲存", "Save all") }} ({{ list.length }})
+            {{ s.saving ? s.t("saving") : tr("全部儲存", "Save all") }} ({{
+              list.length
+            }})
           </button>
           <button type="button" @click="reset">{{ t("cancel") }}</button>
         </div>

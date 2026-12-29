@@ -196,6 +196,17 @@ function loadSnapshot(raw: unknown) {
   seedEpisodes(data);
   return data;
 }
+// The cloud journal returns the same immutable Blob until its revision changes.
+// Never expose the cached snapshot to editors or reuse it for external imports.
+const snapshots = new WeakMap<Blob, Data>();
+async function memberSnapshot(blob: Blob) {
+  const cached = snapshots.get(blob);
+  if (cached) return structuredClone(cached);
+  const data = await restore(blob);
+  if (cloud) snapshots.set(blob, structuredClone(data));
+  return data;
+}
+
 export class Local implements Repository {
   private temporary?: Data;
   constructor(readonly trial = false) {
@@ -244,7 +255,7 @@ export class Local implements Repository {
     if (this.temporary) return structuredClone(this.temporary);
     if (this.member) {
       const row = await readJournal(this.member);
-      const data = row ? await restore(row.blob) : initial();
+      const data = row ? await memberSnapshot(row.blob) : initial();
       this.rev = row?.rev || "";
       this.last = structuredClone(data.events);
       return data;
@@ -277,14 +288,16 @@ export class Local implements Repository {
           (id) => !demoIds.has(id),
         );
       validate(data);
+      const snapshot = await backup(data);
       this.rev = await writeJournal(
         this.member,
         this.rev,
-        await backup(data),
+        snapshot,
         data.events,
         this.last,
         reset,
       );
+      if (cloud) snapshots.set(snapshot, data);
       return;
     }
     const rev = uid();
@@ -304,7 +317,7 @@ export class Local implements Repository {
     if (this.member) {
       const row = await readJournal(this.member);
       if ((row?.rev || "") !== this.rev) throw Error("stale");
-      const data = row ? await restore(row.blob) : initial();
+      const data = row ? await memberSnapshot(row.blob) : initial();
       fn(data);
       return this.replace(data, false);
     }
@@ -373,6 +386,13 @@ export async function backup(d: Data) {
     type: "application/json",
   });
 }
+function decodeAttachment(text: string) {
+  // Avoid creating a boxed number for every byte of a large report.
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
 export async function restore(file: Blob) {
   if (file.size > 160 * MB) throw Error("limit");
   const raw = z
@@ -385,7 +405,7 @@ export async function restore(file: Blob) {
     .parse(migrate(JSON.parse(await file.text())));
   const files = raw.files.map((f) => ({
     ...f,
-    blob: new Blob([Uint8Array.from(atob(f.blob), (c) => c.charCodeAt(0))], {
+    blob: new Blob([decodeAttachment(f.blob)], {
       type: f.mimeType,
     }),
   }));

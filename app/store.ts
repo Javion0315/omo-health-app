@@ -55,6 +55,7 @@ export const useHealth = defineStore("health", () => {
   const data = shallowRef(initial()),
     ready = ref(false),
     busy = ref(false),
+    saving = ref(false),
     error = ref(""),
     notice = ref(""),
     creating = ref(false);
@@ -117,6 +118,8 @@ export const useHealth = defineStore("health", () => {
   async function run(fn: () => Promise<unknown>, path?: string, msg = "") {
     if (busy.value) return;
     busy.value = true;
+    saving.value = msg === "saved";
+    if (saving.value) notice.value = "";
     error.value = "";
     try {
       if ((await fn()) === false) return;
@@ -127,7 +130,7 @@ export const useHealth = defineStore("health", () => {
         creating.value = false;
         await navigateTo(path);
       }
-      if (msg) flash(msg);
+      if (msg) flash(cloud && saving.value ? "savedOnDevice" : msg);
     } catch (e) {
       const m = e instanceof Error ? e.message : "";
       error.value =
@@ -139,6 +142,7 @@ export const useHealth = defineStore("health", () => {
               ? "invalid"
               : "error";
     } finally {
+      saving.value = false;
       busy.value = false;
     }
   }
@@ -467,6 +471,7 @@ export const useHealth = defineStore("health", () => {
     data,
     ready,
     busy,
+    saving: computed(() => saving.value && !review.value),
     error,
     notice,
     creating,

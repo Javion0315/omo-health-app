@@ -1745,7 +1745,9 @@ const extra = (k: string) =>
             s.busy || loading || mismatch || !!pasted.trim() || multipleDates
           "
         >
-          {{ t(s.busy || loading ? "loading" : "save") }}</button><button
+          {{
+            t(s.saving ? "saving" : s.busy || loading ? "loading" : "save")
+          }}</button><button
           type="button"
           class="outline"
           @click="returnToSource"

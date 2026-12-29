@@ -80,8 +80,17 @@ const client =
               )
                 throw Error("invalid");
             }
+            // A suspended radio can leave an upload unresolved after wake.
+            const uploadRequest =
+              init?.method === "POST" &&
+              String(input).includes("/storage/v1/object/omo-private/");
             return fetch(input, {
               ...init,
+              ...(uploadRequest &&
+              !init?.signal &&
+              typeof AbortSignal.timeout === "function"
+                ? { signal: AbortSignal.timeout(120000) }
+                : {}),
               cache: "no-store",
               referrerPolicy: "no-referrer",
             });
@@ -101,7 +110,14 @@ export const needsKey = ref(false);
 export const firstUse = ref(false);
 const local = new Dexie("omo-cloud-cache-v1");
 local.version(1).stores({ outbox: "id" });
-type Pending = { id: string; base: string | null; rev: string; payload: Blob };
+type Pending = {
+  id: string;
+  base: string | null;
+  rev: string;
+  payload: Blob;
+  changes?: Blob;
+  progress?: Blob;
+};
 const queue = local.table<Pending, string>("outbox");
 let user = "",
   admin = false;
@@ -353,7 +369,11 @@ export async function unlock(code: string) {
     const data = await unpack(waiting);
     current = { rev: waiting.rev, blob: data.blob };
     status.value =
-      base === waiting.base || base === waiting.rev ? "pending" : "conflict";
+      base === waiting.base ||
+      base === waiting.rev ||
+      (base && data.parents.includes(base))
+        ? "pending"
+        : "conflict";
   } else status.value = "ready";
   needsKey.value = false;
 }
@@ -361,12 +381,36 @@ export function cloudRead(owner: string) {
   if (!user || owner !== user || !key) throw Error("invalid");
   return current;
 }
+// Older queued backups used one encrypted JSON envelope. New entries keep
+// the snapshot binary so another save only needs to decrypt the small journal.
+const journal = z.object({
+  remove: z.array(z.uuid()).nullable(),
+  parents: z.array(z.uuid()),
+});
+async function readChanges(item: Pending) {
+  if (!item.changes) return legacy(item);
+  const raw = await unseal(
+    key!,
+    item.id + "/" + item.rev + "/changes",
+    item.changes,
+  );
+  return journal.parse(JSON.parse(await raw.text()));
+}
 async function unpack(item: Pending) {
+  if (!item.changes) return legacy(item);
+  const blob = await unseal(
+    key!,
+    item.id + "/" + item.rev + "/snapshot",
+    item.payload,
+  );
+  return { blob, ...(await readChanges(item)) };
+}
+async function legacy(item: Pending) {
   const raw = await unseal(key!, item.id + "/" + item.rev, item.payload);
   const { snapshot, remove } = z
     .object({ snapshot: z.string(), remove: z.array(z.uuid()).nullable() })
     .parse(JSON.parse(await raw.text()));
-  return { blob: new Blob([snapshot]), remove };
+  return { blob: new Blob([snapshot]), remove, parents: [] as string[] };
 }
 export async function cloudWrite(
   owner: string,
@@ -378,8 +422,11 @@ export async function cloudWrite(
 ) {
   if (owner !== user || !key || !user || blob.size > 160000000)
     throw Error("invalid");
-  return navigator.locks.request(cacheId(), async () => {
-    const waiting = await queue.get(cacheId());
+  const id = cacheId(),
+    secret = key;
+  return navigator.locks.request(id + "/outbox", async () => {
+    const waiting = await queue.get(id);
+    if (secret !== key || id !== cacheId()) throw Error("stale");
     if (
       (current?.rev ?? "") !== previous ||
       (waiting && waiting.rev !== previous) ||
@@ -387,7 +434,12 @@ export async function cloudWrite(
       status.value === "new"
     )
       throw Error("stale");
-    const before = waiting ? (await unpack(waiting)).remove : [];
+    const prior = waiting
+      ? await readChanges(waiting)
+      : { remove: [], parents: [] };
+    const before = prior.remove;
+    // Authenticated predecessors allow recovery after an interrupted commit.
+    const parents = waiting ? [...prior.parents, waiting.rev] : [];
     const updated = new Map(events.map((e) => [e.id, e.updatedAt]));
     const remove =
       reset || !before
@@ -400,16 +452,27 @@ export async function cloudWrite(
                 .map((e) => e.id),
             ]),
           );
-    const rev = uid(),
-      id = cacheId();
-    const payload = await seal(
-      key!,
-      id + "/" + rev,
-      stringify({ snapshot: await blob.text(), remove }),
-    );
-    await queue.put({ id, base, rev, payload });
+    const rev = uid();
+    const [payload, changes] = await Promise.all([
+      seal(secret, id + "/" + rev + "/snapshot", blob),
+      seal(secret, id + "/" + rev + "/changes", stringify({ remove, parents })),
+    ]);
+    if (
+      secret !== key ||
+      id !== cacheId() ||
+      ["conflict", "new"].includes(status.value)
+    )
+      throw Error("stale");
+    await queue.put({
+      id,
+      base,
+      rev,
+      payload,
+      changes,
+      progress: waiting?.progress,
+    });
     current = { rev, blob };
-    status.value = "pending";
+    if (status.value !== "saving") status.value = "pending";
     return rev;
   });
 }
@@ -476,8 +539,41 @@ async function publicData(snapshot: Snapshot) {
     profiles.length ? { version: 2, cards: rows, profiles } : rows,
   );
 }
+// Only the sync worker changes checkpoints. Writers carry them forward under
+// the short outbox lock. Reuse requires an identical plaintext chunk digest.
+type Progress = Record<string, string>;
+async function readProgress(item: Pending): Promise<Progress> {
+  if (!item.progress) return {};
+  const raw = await unseal(key!, item.id + "/progress", item.progress);
+  const entries = z
+    .record(z.string().regex(/^[0-9a-f]{64}$/), path)
+    .parse(JSON.parse(await raw.text()));
+  if (Object.values(entries).some((name) => !name.startsWith(user + "/")))
+    throw Error("invalid");
+  return entries;
+}
+async function checkpoint(item: Pending, secret: CryptoKey, entries: Progress) {
+  const progress = await seal(
+    secret,
+    item.id + "/progress",
+    stringify(entries),
+  );
+  await navigator.locks.request(item.id + "/outbox", async () => {
+    if (
+      secret !== key ||
+      item.id !== cacheId() ||
+      !(await queue.update(item.id, { progress }))
+    )
+      throw Error("stale");
+  });
+}
 type Display = Snapshot & { before: z.infer<typeof head> | null };
 async function commit(item?: Pending, display?: Display) {
+  const secret = key,
+    expected = base;
+  let committed = false;
+  const staged = item ? await readProgress(item) : {};
+  const unused = new Set(Object.values(staged));
   const made: string[] = [],
     shared: string[] = [];
   try {
@@ -504,7 +600,21 @@ async function commit(item?: Pending, display?: Display) {
         const piece = blob.slice(i, i + 4000000);
         const id = await sha(piece);
         ids.push(id);
-        next[id] ??= refs[id] ?? (await upload(PRIVATE, piece, made));
+        if (next[id]) continue;
+        if (refs[id]) {
+          next[id] = refs[id];
+          continue;
+        }
+        if (!staged[id]) {
+          if (secret !== key || item.id !== cacheId()) throw Error("stale");
+          const [name] = await upload(PRIVATE, piece, made);
+          staged[id] = name!;
+          await checkpoint(item, secret!, staged);
+          // The durable checkpoint now owns this object across failed retries.
+          made.pop();
+        }
+        unused.delete(staged[id]!);
+        next[id] = [staged[id]!];
       }
       parts = await upload(
         PRIVATE,
@@ -515,8 +625,9 @@ async function commit(item?: Pending, display?: Display) {
     }
     if (display && (display.cards.length || display.profiles.length))
       await upload(PUBLIC, await publicData(display), shared);
+    if (secret !== key || (item && item.id !== cacheId())) throw Error("stale");
     const result = await api().rpc("omo_commit", {
-      expected: base,
+      expected,
       next_rev: item?.rev ?? null,
       manifest: parts,
       blobs: objects,
@@ -524,18 +635,42 @@ async function commit(item?: Pending, display?: Display) {
       display_next: display ? uid() : null,
       display_parts: shared,
     });
-    if (result.error)
+    if (result.error) {
+      // The commit RPC verifies every object. If storage was pruned, rebuild
+      // the staged set instead of repeatedly referring to missing paths.
+      if (item && result.error.message === "missing") {
+        await checkpoint(item, secret!, {});
+        await clean(PRIVATE, Object.values(staged));
+      }
       throw Error(result.error.message === "stale" ? "stale" : "sync");
+    }
+    committed = true;
     const stale = item ? known.filter((p) => !objects.includes(p)) : [];
     if (item) {
-      base = item.rev;
-      refs = next;
-      known = objects;
-      await queue.delete(item.id);
+      await navigator.locks.request(item.id + "/outbox", async () => {
+        if (secret !== key || item.id !== cacheId()) throw Error("stale");
+        const latest = await queue.get(item.id);
+        if (latest?.rev === item.rev) await queue.delete(item.id);
+        else if (
+          latest &&
+          (await readChanges(latest)).parents.includes(item.rev)
+        )
+          await queue.update(item.id, { base: item.rev, progress: undefined });
+        else throw Error("stale");
+        base = item.rev;
+        refs = next;
+        known = objects;
+      });
     }
-    await clean(PRIVATE, stale);
+    await clean(
+      PRIVATE,
+      [...new Set([...stale, ...unused])].filter(
+        (name) => !objects.includes(name),
+      ),
+    );
     await clean(PUBLIC, display?.before?.parts ?? []);
   } catch (e) {
+    if (committed) throw e;
     await clean(PRIVATE, made);
     await clean(PUBLIC, shared);
     throw e;
@@ -543,37 +678,52 @@ async function commit(item?: Pending, display?: Display) {
 }
 export async function syncCloud() {
   if (!user || !key || needsKey.value || status.value === "saving") return;
-  return navigator.locks.request(cacheId(), async () => {
+  const id = cacheId(),
+    secret = key;
+  return navigator.locks.request(id, async () => {
     try {
-      const item = await queue.get(cacheId());
-      if (item && item.rev !== current?.rev) {
-        status.value = "conflict";
-        return;
+      while (secret === key && id === cacheId()) {
+        const item = await queue.get(id);
+        if (item && item.rev !== current?.rev) throw Error("stale");
+        if (!navigator.onLine) {
+          if (item) status.value = "pending";
+          return;
+        }
+        status.value = "saving";
+        const rev = (await privateHead())?.rev ?? null;
+        if (secret !== key || id !== cacheId()) return;
+        if (!item) {
+          if (await queue.get(id)) continue;
+          status.value = rev === base ? "ready" : "new";
+          return;
+        }
+        if (rev === item.rev) {
+          // The server accepted a previous attempt but the reply was lost.
+          await navigator.locks.request(id + "/outbox", async () => {
+            if ((await queue.get(id))?.rev === rev) await queue.delete(id);
+          });
+          if (base !== rev) {
+            status.value = "new";
+            return;
+          }
+        } else {
+          if (
+            rev !== base ||
+            (item.base !== rev &&
+              (!rev || !(await readChanges(item)).parents.includes(rev)))
+          )
+            throw Error("stale");
+          await commit(item);
+        }
+        if (!(await queue.get(id))) {
+          status.value = "ready";
+          return;
+        }
       }
-      if (!navigator.onLine) {
-        if (item) status.value = "pending";
-        return;
-      }
-      status.value = "saving";
-      const rev = (await privateHead())?.rev ?? null;
-      if (!item) {
-        status.value = rev === base ? "ready" : "new";
-        return;
-      }
-      if (rev === item.rev) {
-        await queue.delete(item.id);
-        status.value = "new";
-        return;
-      }
-      if (rev !== item.base || rev !== base) {
-        status.value = "conflict";
-        return;
-      }
-      await commit(item);
-      status.value = "ready";
     } catch (e) {
-      status.value =
-        e instanceof Error && e.message === "stale" ? "conflict" : "failed";
+      if (secret === key)
+        status.value =
+          e instanceof Error && e.message === "stale" ? "conflict" : "failed";
     }
   });
 }
@@ -586,6 +736,7 @@ export async function cloudPublish(
   if (!admin || !user || !key || rev !== base || status.value !== "ready")
     throw Error("stale");
   await navigator.locks.request(cacheId(), async () => {
+    if (rev !== base || (await queue.get(cacheId()))) throw Error("stale");
     const before = await publicHead();
     if (expected !== undefined && (before?.rev ?? "") !== expected)
       throw Error("stale");
@@ -607,8 +758,17 @@ export async function cloudPublish(
 }
 export async function discardPending() {
   await navigator.locks.request(cacheId(), async () => {
-    const item = await queue.get(cacheId());
-    if (item && item.rev === current?.rev) await queue.delete(item.id);
+    const unused = await navigator.locks.request(
+      cacheId() + "/outbox",
+      async () => {
+        const item = await queue.get(cacheId());
+        if (!item || item.rev !== current?.rev) return [];
+        const names = Object.values(await readProgress(item));
+        await queue.delete(item.id);
+        return names;
+      },
+    );
+    await clean(PRIVATE, unused);
   });
   location.reload();
 }

@@ -181,7 +181,7 @@ function follow(a: Episode) {
       />
       <div class="actions">
         <button class="primary" :disabled="s.busy">
-          {{ t("save") }}</button><button
+          {{ t(s.saving ? "saving" : "save") }}</button><button
           type="button"
           @click="draft = undefined"
         >

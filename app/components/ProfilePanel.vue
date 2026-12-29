@@ -274,7 +274,7 @@ function reset() {
       </div>
       <div class="actions">
         <button class="primary" :disabled="s.busy || choosing">
-          {{ t("save") }}</button><button
+          {{ t(s.saving ? "saving" : "save") }}</button><button
           v-if="fresh"
           type="button"
           @click="s.creating = false"

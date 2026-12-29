@@ -61,6 +61,7 @@ async function openCloud() {
     }
     code.value = entered.value = "";
     ready.value = true;
+    if (status.value === "pending") void syncCloud();
   } catch {
     needsKey.value = true;
     msg.value = t(
@@ -204,6 +205,9 @@ const { voice, stop } = useDictation(en, t, msg, (v) => {
   search();
 });
 let timer: number;
+function resumeSync() {
+  if (cloud && !document.hidden && ready.value) void verify();
+}
 async function verify() {
   if (busy.value) return;
   if (cloud && db.user) {
@@ -236,11 +240,17 @@ onMounted(() => {
   });
   timer = window.setInterval(verify, 15000);
   window.addEventListener("focus", verify);
+  window.addEventListener("online", verify);
+  document.addEventListener("visibilitychange", resumeSync);
+  window.addEventListener("pageshow", resumeSync);
 });
 onUnmounted(() => {
   stop();
   clearInterval(timer);
   window.removeEventListener("focus", verify);
+  window.removeEventListener("online", verify);
+  document.removeEventListener("visibilitychange", resumeSync);
+  window.removeEventListener("pageshow", resumeSync);
 });
 </script>
 <template>

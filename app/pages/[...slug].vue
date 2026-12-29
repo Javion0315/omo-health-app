@@ -241,7 +241,10 @@ function update() {
         }}
         ×
       </div>
-      <div v-if="s.notice" class="toast" role="status">
+      <div v-if="s.saving" class="toast saving-progress" role="status">
+        <span class="save-spinner" aria-hidden="true"></span>{{ t("saving") }}
+      </div>
+      <div v-else-if="s.notice && !s.error" class="toast" role="status">
         <Check />{{ t(s.notice) }}
       </div>
       <div v-if="!s.ready" class="p-8">

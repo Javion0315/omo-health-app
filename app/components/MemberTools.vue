@@ -17,7 +17,10 @@ const stateText = computed(
     ({
       ready: tr("已同步", "Synced"),
       pending: tr("已在裝置加密，等待同步", "Encrypted on device · Pending"),
-      saving: tr("同步中", "Syncing"),
+      saving: tr(
+        "背景同步中，可繼續新增紀錄",
+        "Syncing in background · You can keep recording",
+      ),
       failed: tr(
         "同步失敗，請重試。展示撤下須待同步完成。",
         "Sync failed. Retry to apply removals.",
@@ -692,10 +695,14 @@ async function importData(e: Event) {
         >{{ tr("備份與匯入", "Backup & import") }}</NuxtLink
       >
       <template v-if="cloud">
-        <span role="status">{{ stateText }}</span><button
-          v-if="status === 'new'"
-          @click="reloadLatest"
-        >
+        <span role="status"
+          ><span
+            v-if="status === 'saving'"
+            class="save-spinner"
+            aria-hidden="true"
+          ></span
+          >{{ stateText }}</span
+        ><button v-if="status === 'new'" @click="reloadLatest">
           {{ tr("重新載入", "Reload") }}
         </button>
         <button

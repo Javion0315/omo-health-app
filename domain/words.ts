@@ -61,6 +61,8 @@ const words: Record<string, string> = {
   cancel: "取消|Cancel",
   delete: "刪除|Delete",
   edit: "編輯|Edit",
+  saving: "儲存中…|Saving…",
+  savedOnDevice: "已加密儲存於此裝置|Saved and encrypted on this device",
   saved: "已儲存|Saved",
   deleted: "已刪除|Deleted",
   sure: "確定刪除此紀錄及其附件？|Delete this record and its attachments?",
