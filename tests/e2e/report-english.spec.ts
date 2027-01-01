@@ -28,7 +28,10 @@ test("English visit values and temporary edits appear in bilingual and print out
   await expect(p.locator(".row").first()).toBeVisible();
   await p.goto("/vet-visit");
   const lang = p.getByLabel("摘要語言");
+  const workers: string[] = [];
+  p.on("worker", (w) => workers.push(w.url()));
   await lang.selectOption("both");
+  await expect(p.getByLabel(/自動翻譯中文內容/)).toBeChecked();
   await p.getByLabel("就醫原因").fill("初診");
   await p.getByText("產生摘要草稿").click();
   const paper = p.locator("article");
@@ -44,8 +47,8 @@ test("English visit values and temporary edits appear in bilingual and print out
   await expect(paper).toContainText("First visit");
   await p.getByLabel(/飼主問題/).fill("之後還要檢查嗎？");
   await expect(paper).toContainText("Untranslated (see original)");
-  await p.getByRole("button", { name: "AI 翻譯摘要" }).click();
-  await expect(paper).toContainText("Do you have to check after that?", {
+  // Generating the draft automatically translates the latest text, even on first use.
+  await expect(paper).toContainText("Is an examination still needed later?", {
     timeout: 30000,
   });
   await expect(paper).toContainText("AI draft — Antibiotics 2 mg", {
@@ -59,6 +62,7 @@ test("English visit values and temporary edits appear in bilingual and print out
   await expect(paper).toContainText("No vomiting this morning", {
     timeout: 20000,
   });
+  expect(workers).toHaveLength(1);
   await p.context().setOffline(false);
   await p.locator(".translations summary").click();
   await p
@@ -100,7 +104,11 @@ test("English visit values and temporary edits appear in bilingual and print out
   await p.emulateMedia({ media: "screen" });
   await p.reload();
   await p.getByLabel("摘要語言").selectOption("both");
+  const automatic = p.getByLabel(/自動翻譯中文內容/);
+  await automatic.uncheck();
   await p.getByText("產生摘要草稿").click();
+  await expect(p.getByRole("button", { name: "AI 翻譯摘要" })).toBeVisible();
+  expect(workers).toHaveLength(1);
   await expect(paper).toContainText("Clinic — Pine Animal Hospital");
   await p.locator(".translations summary").click();
   const saved = p
@@ -110,7 +118,10 @@ test("English visit values and temporary edits appear in bilingual and print out
     .getByRole("button", { name: /移除此譯文/ });
   await expect(saved).toBeVisible();
   await expect(p.getByLabel(/已核對/)).not.toBeChecked();
-  await expect(saved).toBeEnabled({ timeout: 30000 });
+  // A pending translation must not consume a tap on a saved clinic name.
+  await automatic.check();
+  await expect(p.getByRole("button", { name: "停止翻譯" })).toBeVisible();
+  await expect(saved).toBeEnabled();
   await saved.click();
   await expect(paper).not.toContainText("Pine Animal Hospital");
   await p.goto("/medical");

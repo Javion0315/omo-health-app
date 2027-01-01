@@ -1,3 +1,6 @@
+import { noteConflict } from "../domain/noteReview";
+import { locationOf, residence } from "../domain/places";
+import type { Place } from "../domain/model";
 import { translationMemory } from "../domain/medicationMemory";
 import {
   mergeDuplicates,
@@ -23,6 +26,7 @@ import type { Intent } from "../domain/suggest";
 import { defineStore } from "pinia";
 import { initial, Local } from "../infrastructure/repo";
 import { demo } from "../infrastructure/demo";
+import { joinCase, type ActiveCase } from "../domain/continuity";
 import { groupEpisodes } from "../domain/episodes";
 import { uid, filterRows, type Episode, type EventRow } from "../domain/model";
 import { label, title } from "../domain/words";
@@ -52,10 +56,11 @@ export const repo = new Local(trial);
 export const link = (e: EventRow) =>
   (e.category === "medical_visit" ? "/medical/" : "/records/") + e.id;
 export const useHealth = defineStore("health", () => {
+  const homeDraft = ref(false);
   const data = shallowRef(initial()),
     ready = ref(false),
     busy = ref(false),
-    saving = ref(false),
+    operation = ref(""),
     error = ref(""),
     notice = ref(""),
     creating = ref(false);
@@ -83,6 +88,8 @@ export const useHealth = defineStore("health", () => {
           d.settings.demoMode = false;
         }),
       "/",
+      "",
+      "switchingPet",
     );
   }
   const rows = computed(() =>
@@ -115,11 +122,20 @@ export const useHealth = defineStore("health", () => {
     clearTimeout(timer);
     timer = setTimeout(() => (notice.value = ""), 2400);
   }
-  async function run(fn: () => Promise<unknown>, path?: string, msg = "") {
+  async function run(
+    fn: () => Promise<unknown>,
+    path?: string,
+    msg = "",
+    activity = msg === "saved"
+      ? "saving"
+      : msg === "deleted"
+        ? "deleting"
+        : "loading",
+  ) {
     if (busy.value) return;
     busy.value = true;
-    saving.value = msg === "saved";
-    if (saving.value) notice.value = "";
+    operation.value = activity;
+    notice.value = "";
     error.value = "";
     try {
       if ((await fn()) === false) return;
@@ -130,7 +146,7 @@ export const useHealth = defineStore("health", () => {
         creating.value = false;
         await navigateTo(path);
       }
-      if (msg) flash(cloud && saving.value ? "savedOnDevice" : msg);
+      if (msg) flash(cloud && msg === "saved" ? "savedOnDevice" : msg);
     } catch (e) {
       const m = e instanceof Error ? e.message : "";
       error.value =
@@ -142,7 +158,7 @@ export const useHealth = defineStore("health", () => {
               ? "invalid"
               : "error";
     } finally {
-      saving.value = false;
+      operation.value = "";
       busy.value = false;
     }
   }
@@ -249,11 +265,36 @@ export const useHealth = defineStore("health", () => {
     editing: boolean;
     resolve: (c: Choice) => void;
   }>();
+  const noteReview = shallowRef<{
+    row: EventRow;
+    resolve: (text: string | null) => void;
+  }>();
   async function checkEntries(
     groups: EventRow[][],
     attached: FileRow[],
     editing = false,
   ) {
+    for (const row of groups.flat()) {
+      const prior = data.value.events.find((e) => e.id === row.id);
+      if (
+        prior &&
+        !row.originalNote &&
+        (noteConflict(prior) || noteConflict(row, prior.notes)) &&
+        prior.notes !== row.notes
+      )
+        row.originalNote = prior.notes;
+      if (!noteConflict(row)) continue;
+      const reviewed = await new Promise<string | null>((resolve) => {
+        noteReview.value = { row, resolve };
+      });
+      noteReview.value = undefined;
+      if (reviewed === null) return { groups: [] };
+      if (noteConflict(row, reviewed) || reviewed.length > 3000)
+        throw Error("invalid");
+      row.originalNote ??= prior?.notes.trim() ? prior.notes : row.notes;
+      row.notes = reviewed;
+      await nextTick();
+    }
     const hits = await findDuplicates(
       groups,
       data.value.events,
@@ -314,7 +355,12 @@ export const useHealth = defineStore("health", () => {
   async function mergeHistory(ids: string[], petId: string) {
     const before = data.value;
     if (busy.value || pet.value?.id !== petId) return;
-    await run(() => repo.change((d) => mergeDuplicates(d, petId, ids)));
+    await run(
+      () => repo.change((d) => mergeDuplicates(d, petId, ids)),
+      undefined,
+      "",
+      "mergingRecords",
+    );
     if (error.value || before === data.value) return;
     const after = data.value;
     return async () => {
@@ -338,8 +384,10 @@ export const useHealth = defineStore("health", () => {
     items: HomeDraft[],
     files: HomeFile[],
     tz: string,
+    locations: (Place | undefined)[],
     petId: string,
     done: () => void,
+    continuity?: ActiveCase | "separate",
   ) {
     return run(
       async () => {
@@ -351,8 +399,10 @@ export const useHealth = defineStore("health", () => {
           homeEntries(
             item,
             p,
-            tz,
+            locations[i]?.timezone ?? tz,
             files.some((a) => a.target === i),
+          ).map((e) =>
+            locations[i] ? { ...e, location: locationOf(locations[i]!) } : e,
           ),
         );
         const attached = files.map(({ target, file }) => {
@@ -364,6 +414,29 @@ export const useHealth = defineStore("health", () => {
         const selected = checked.groups.flat();
         if (!selected.length) return false;
         await repo.change((d) => {
+          const first = groups[0]?.[0];
+          if (continuity && first && selected.some((e) => e.id === first.id)) {
+            if (continuity === "separate") {
+              d.settings.preferences.separateEventIds.push(first.id);
+            } else {
+              const previous = d.events.find(
+                (e) => e.petId === p.id && e.id === continuity.row.id,
+              );
+              if (
+                !previous ||
+                previous.updatedAt !== continuity.row.updatedAt ||
+                (continuity.ep &&
+                  !automatic.value.has(continuity.ep.id) &&
+                  !d.episodes.some(
+                    (ep) =>
+                      ep.id === continuity.ep?.id &&
+                      ep.updatedAt === continuity.ep.updatedAt,
+                  ))
+              )
+                throw Error("invalid");
+              joinCase(d.episodes, continuity, [first], t(continuity.kind));
+            }
+          }
           d.events.push(...selected);
           if (checked.reuse) mergeDuplicates(d, p.id, checked.reuse);
           d.files.push(
@@ -389,7 +462,11 @@ export const useHealth = defineStore("health", () => {
           throw Error("invalid");
         const additions = (
           await checkEntries(
-            items.map((item) => [entry(item, p, tz)]),
+            items.map((item) => {
+              const place = residence(p, item.when);
+              const e = entry(item, p, place?.timezone ?? tz);
+              return [place ? { ...e, location: locationOf(place) } : e];
+            }),
             [],
           )
         ).groups.flat();
@@ -444,10 +521,12 @@ export const useHealth = defineStore("health", () => {
           d.settings.preferences.separateEventIds = [...separate];
         }),
       auto && !erase ? "/timeline?ep=" + saved.id : undefined,
-      erase ? "deleted" : "saved",
+      erase ? "groupRemoved" : "saved",
+      erase ? "ungrouping" : "saving",
     );
   }
   return {
+    homeDraft,
     personalPets,
     personalPet,
     switchPet,
@@ -461,6 +540,7 @@ export const useHealth = defineStore("health", () => {
     openTrial,
     parseVisitNote,
     review,
+    noteReview,
     saveRecord,
     mergeHistory,
     saveHome,
@@ -471,7 +551,12 @@ export const useHealth = defineStore("health", () => {
     data,
     ready,
     busy,
-    saving: computed(() => saving.value && !review.value),
+    saving: computed(
+      () => operation.value === "saving" && !review.value && !noteReview.value,
+    ),
+    operation: computed(() =>
+      ready.value && !review.value && !noteReview.value ? operation.value : "",
+    ),
     error,
     notice,
     creating,

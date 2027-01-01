@@ -10,7 +10,7 @@ import { suggest, abstain } from "./suggest";
 import { episodeName, purpose } from "./care";
 const span = 72 * 3600000;
 
-function topic(e: EventRow) {
+export function topic(e: EventRow) {
   if (e.category === "symptom") {
     const k = e.details.symptomType;
     return k === "other" || k === "movement" ? undefined : k;
@@ -39,7 +39,14 @@ export function groupEpisodes(
     ...manual.flatMap((a) => a.relatedEventIds),
   ]);
   const byDay = new Map<string, EventRow[]>();
-  const dayKey = (e: EventRow) => e.petId + "|" + sourceDay(e);
+  const dayKey = (e: EventRow) =>
+    JSON.stringify([
+      e.petId,
+      sourceDay(e),
+      e.timezone,
+      e.location?.country,
+      e.location?.city,
+    ]);
   for (const e of rows)
     if (e.category === "medical_visit") {
       const key = dayKey(e);

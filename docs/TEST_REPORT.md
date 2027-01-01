@@ -301,3 +301,164 @@ pnpm test 94 項、pnpm e2e 80 項、lint、typecheck、build、build:cloud、au
 以本機 Chromium 桌機與手機視窗、模擬 Supabase 儲存服務驗證。在合成 MP4 加入 free 區塊，檔案共 12,052,722 位元組。上傳的加密日誌包含影片與先前紀錄。第一個完整片段成功後模擬下一段失敗，觸發頁面回到前景的事件。第二個完整片段成功後再次中斷，關閉分頁並用同一瀏覽器重新登入解鎖。四個完整的 4 MB 片段各成功傳輸一次，最終雲端版本包含全部四個路徑。以獨立瀏覽器重新下載並比對影片每個位元組，兩種視窗皆通過。
 
 這次未測實機鎖屏、作業系統終止程序、伺服器已收檔但回應遺失或正式 Supabase 續傳。建置與單元測試並行時有一項 CLI 測試超時，獨立重跑 110 項均通過。六項模擬雲端測試、lint、型別檢查與依賴稽核通過。
+
+## 首頁附件與跨國地點
+
+本機 Chromium 桌機與手機模擬視窗使用合成資料，驗證搬家起始日前後的地點、院所與住所不符時需要選擇、單次改用其他城市及重新載入後的事件地點。一次加入 JPG、MP4、PDF，再選相同照片，草稿維持三份附件。另以模擬貼上與拖放測試檔名日期提示。單元測試涵蓋格式 9 備份升級、格式 10 還原、居住起始日重複與檔名日期歧義。會員版使用模擬服務，未存取正式病歷。未測實體手機相機與跨國旅行時的裝置設定。
+
+環境長時間暫停後重跑，113 項單元測試、94 項一般端對端測試（含離線重載、手機導覽、列印與儲存鍵位置）、6 項模擬會員測試通過。一般版和會員版均建置成功。型別、lint、凍結鎖檔安裝及更新 tar、minimatch 後的 pnpm audit 均通過。
+
+## 格式 11 與嘔吐交接核對
+
+本機 Chromium 使用隔離的合成資料，時區 America/Toronto。輸入總數五次、兩次未消化食物及兩次液體，驗證儲存停用。改為三次液體後，系統要求核對交接文字。取消後保留草稿；修訂後儲存，重載後確認同一 ID、原文可查、修訂及分段相符。中文、英文與雙語的螢幕、列印模式和 PDF 文字各檢查一次，另以新環境重測，九項均通過。390 像素手機視窗另測只用欄位，未將原句列入交接。未做實體印表機或正式雲端跨裝置測試。
+
+114 項單元及 94 項桌機與手機端對端測試通過。端對端套用原測試設定，僅允許重用已啟動的本機 4173 靜態站。pnpm build、lint、typecheck 和 audit 均通過。備份測試涵蓋格式 10 升級與格式 11 還原，原文及修訂分開保留。
+
+## 首次開啟
+
+以本機 Chromium、390 × 844 手機模擬視窗測量一般版，改動前後各三次獨立瀏覽器環境。停用 Service Worker 並阻擋對外連線，首頁出現體驗入口 350 ms 後統計同源 Resource Timing 的 decodedBodySize。首次請求 JavaScript 從 2,819,559 bytes 降到 730,514 bytes，包含預載及預取，不包含之後的離線安裝、使用者操作或私人資料。首次內容繪製中位數從 328 ms 降到 136 ms，僅代表首次看見內容（包括載入動畫），無法推估真實手機互動時間。數值為本機小樣本，最終另微調圖框與腳印動畫相位。
+
+本機 lint、typecheck、114 項單元測試、一般版與雲端版建置及 audit 通過。預設 4173 已占用，使用 3976 替代，96 項桌機與手機模擬測試及 8 項雲端模擬測試通過，涵蓋停等腳本時的全畫面載入、減少動態效果、慢速展示期間登入、離線重開、導覽與列印。未在實體手機或正式 Supabase 量測。
+
+## 會員登入後的本機優先讀取
+
+本機一般版與雲端版建置、lint、typecheck、audit、114 項單元測試、96 項一般版端對端測試，以及 8 項模擬雲端測試通過。使用替代連接埠 3976 和 3981。以合成帳號、照片、影片和 PDF 在獨立 Chromium 環境測試，未連正式 Supabase 或使用實體手機。
+
+桌機及手機視窗重新登入相同版本，私人 Storage 物件下載皆為 0 次。刻意暫停新版下載，確認可先讀舊版，恢復後閒置首頁自動更新。另驗證未儲存草稿保留、下載期間本機儲存後顯示衝突，以及跨裝置匯出影片內容一致。此次未量測真機解密時間。
+
+## 站內載入與操作回饋
+
+一般版和雲端版建置、lint、typecheck、audit、114 項單元測試、8 項雲端模擬測試通過。一般版端對端測試初跑 97/100 通過。慢速切頁案例改為停用該案例的 Service Worker 並以新增頁標題確認目的地，重新執行儲存、切頁、刪除的桌機及手機案例共 6 項均通過。手機英文摘要移除譯文時曾未在 5 秒內反映，原測試單獨重跑通過，原因未確定。未以同一輪全綠計算。測試使用本機替代連接埠和 Chromium 手機視窗，包含離線重開、雙語列印、弱化動畫、延遲載入時返回首頁及暫停 IndexedDB 寫入。未使用實體手機。
+
+## 自動英文摘要與移除譯文
+
+舊版以合成案例在手機視窗按住移除院名按鈕，等待自動翻譯開始再放開，重現按鈕停用而舊院名仍在的情形。原先逾時沒有逐次操作追蹤，無法確認唯一成因。調整後在翻譯期間可移除已記住的院名。首次自動翻譯與離線改寫共用一個 Worker，另測停用及重啟自動翻譯、雙語輸出、列印和跨欄位用藥記憶。手機模擬英文摘要完整測試 15.7 秒，包含建檔、編輯、重載及 PDF 輸出，並非單次翻譯耗時或實機效能。
+
+一般版 build、lint、typecheck、audit、114 項單元測試及 100 項 Chromium 端對端測試通過。預設 4173 已使用，以本機 3976 執行並同步調整測試內固定網址。未使用私人病歷或呼叫外部翻譯服務。
+
+## Gemini 單次選用翻譯
+
+一般版 build、typecheck、lint、audit、117 項單元測試及 102 項 Chromium 桌機與手機視窗端對端測試通過。使用本機 3976 及合成資料，涵蓋預設關閉、重新勾選、只傳確認文字、拒絕不合規內容、429 暫停與回退到實際裝置端模型、修改不重送、離線重開及列印。另在 Chromium 以本機伺服器及模擬上游回應驗證 POST /api/translate，未呼叫正式 Google API 或確認帳單。未測實機與公開部署環境。
+
+## Gemini 正式 API 合成測試
+
+以獨立 Chromium 手機視窗及本機網站送出兩批請求，每批只含同兩句合成文字。正式 gemini-3.1-flash-lite 兩次均回覆 HTTP 200。首輪問句加入原文沒有的第一人稱，核對規則攔下該句。修訂翻譯指示後第二輪兩句均通過檢查並出現在雙語摘要。此為操作驗證，不代表整體翻譯準確率。
+
+另在伺服器呼叫上游時注入 HTTP 429，確認應用程式提示額度不足並自動切換本機。首輪本機把食慾低落誤譯成食物數量不足，補強問句、食慾子句及譯文檢查後，確認回退及離線改寫可保留原意。未刻意耗盡真實額度，沒有查詢帳單，也未使用私人紀錄。正式請求僅用於這次手動驗證，自動化測試仍使用模擬上游。
+
+修正後一般版建置、型別、lint、audit、118 項單元測試與 102 項端對端測試通過。端對端以 3976 替代連接埠執行，涵蓋桌機與手機模擬視窗、離線重開及雙語列印。
+
+## Gemini 整批預覽與一次確認
+
+另以 Chromium 模擬手機（390 × 844），從本機就醫摘要送出 14 項不同的合成就醫原因，實測正式 Gemini API（gemini-3.1-flash-lite）。確認前零請求，按一次同意後依序送出 12 項、2 項，兩批均回傳 HTTP 200。逐筆以原文核對 API 回覆、英文編輯欄與雙語摘要，14 項都對應正確，無漏項或本機回退。人工檢視語意未見顛倒或錯配，但「舔毛」譯為較籠統的 grooming。這次只驗證這組合成文字，未測實體手機或其他醫療欄位。
+
+一般版 build、typecheck、lint、audit、121 項單元測試、102 項端對端測試通過。使用合成文字及模擬 Gemini 回應，未消耗正式配額。以 25 項測試依序拆為 12、12、1，另測第二批額度不足保留前批結果、停止後續請求、取消授權、整批驗證與去重。桌機及手機 Chromium 在 3976 測試確認前零請求、排除與加回、一次確認兩項、額度回退及後續編輯不重送，另含離線重開、導覽及雙語列印。以 375 × 810 視窗檢視兩項文字的預覽，未測實體手機。
+
+## 具體照護行為的英文草稿
+
+以 390 × 844 Chromium 模擬手機，在隔離的本機日誌中使用 14 項不同的合成文字，透過正式 gemini-3.1-flash-lite 實測兩輪。每輪一次確認、確認前零請求，確認後兩批（12、2）皆 HTTP 200。兩輪均逐筆比對模型輸出、英文編輯欄及雙語摘要，14 項皆配對正確。配對正確不等於語意全對。
+
+第一輪有一項把昨晚的持續動作延伸為 since last night。加入時間範圍指引後，第二輪為 Constant scratching last night。第二輪五項含「舔毛」的句子都保留 licking 和 fur，包括有否定、頻率及兩種動作的例子。另以七項單元案例檢查具體與籠統譯文。詞彙檢查無法保證時態、否定範圍或其他語意正確，模型重跑可能不同。未使用私人資料、實體手機或附件。
+
+本機建置、ESLint、型別檢查、128 項單元測試及 102 項桌機與手機端對端測試通過，涵蓋離線重開、手機導覽及雙語列印。pnpm audit 未報告已知漏洞。
+
+## 本機翻譯備援對照
+
+Chromium 模擬手機（390 × 844），使用與上述 Gemini 測試相同的 14 筆合成就醫原因，重建隔離日誌。以假金鑰攔截伺服器對外呼叫，模擬 HTTP 429，並實際執行瀏覽器本機翻譯及逐筆比對摘要。未連線 Google 或消耗配額。結果如下。
+
+- 第一批即達上限，確認前零請求，確認後只嘗試一次。調整前僅 4 筆帶入英文，10 筆未帶入。「飯前喝水」成了 Drink water before dinner.，增加了晚餐及指令語氣。調整後 14 筆都帶入英文並對應正確。
+- 第二批才達上限，以前次實測的英文模擬第一批回應，12 筆英文維持不變。其餘 2 筆交由本機完成。合計 14 筆均與雙語摘要一致。
+- 同一測試從按下同意到檢查完成，調整前約 15.4 秒，調整後約 1.2 秒，包含固定等待 0.9 秒。單次觀察，非實機效能基準。
+- 這組資料用於開發與回歸，全部符合本機句型，不能推論其他自由文字的準確率。保留模型處理未知語句，另測未涵蓋的部位、數字及疑問句不被規則截斷。
+
+下表的 Gemini 欄為前次正式 API 第二輪結果。本機欄的「—」代表未帶入英文。
+
+| 合成原文 | Gemini | 本機調整前 | 本機調整後 |
+| --- | --- | --- | --- |
+| 飯後開始舔毛 | Licking the fur started after meals | — | Onset of fur licking after eating. |
+| 最近常常舔毛 | Licking the fur frequently recently | — | Frequent fur licking recently. |
+| 今天沒有舔毛 | No licking of fur today | — | No fur licking today. |
+| 昨天晚上一直抓癢 | Constant scratching last night | It's been scratching all night. | Constant scratching last night. |
+| 早上偶爾打噴嚏 | Occasional sneezing in the morning | — | Occasional sneezing in the morning. |
+| 最近掉毛增加 | Increased shedding recently | — | Increased shedding recently. |
+| 早上乾嘔 | Retching in the morning | — | Retching in the morning. |
+| 今天軟便 | Soft stools today | — | Soft stools today. |
+| 飯前喝水 | Drinking water before meals | Drink water before dinner. | Water intake before eating. |
+| 之後還要檢查嗎？ | Is a follow-up examination required? | Is an examination still needed later? | Is an examination still needed later? |
+| 今天早上沒有嘔吐，但不太想吃東西。 | No vomiting this morning but decreased appetite | No vomiting this morning, but not very interested in eating. | No vomiting this morning, but not very interested in eating. |
+| 下午吃乾糧 | Ate dry food in the afternoon | — | Dry food intake in the afternoon. |
+| 沒有抓癢但一直舔毛 | No scratching but constant licking of fur | — | No scratching, but constant fur licking. |
+| 餐後偶爾舔毛 | Occasional licking of fur after meals | — | Occasional fur licking after eating. |
+
+## 口語、否定與多症狀的雙語摘要
+
+先寫下 24 句不同的合成就醫原因及預期意思，並以全文比對排除既有測試、領域程式和文件中的相同句子。在隔離的 Chromium 手機視窗（390 × 844）輸入資料，每輪核對確認前零請求、預覽內容、英文編輯欄與同一列的雙語摘要。Gemini 用正式 gemini-3.1-flash-lite，每輪分兩批各 12 句。另以假金鑰攔截上游並回覆 HTTP 429，讓瀏覽器跑真正的本機備援。
+
+| 路徑 | 初測帶入英文 | 調整後帶入英文 |
+| --- | --- | --- |
+| Gemini | 22/24 | 24/24 |
+| 本機 | 8/24 | 24/24 |
+
+Gemini 初測實際回傳 24 句。「不太想吃飯」譯成 Decreased interest in eating、「好像」譯成 Seeming，被原檢查誤擋。另有三句「吃完就吐」未保留立即性。本機初測把「喝水變少」譯成水源變少，還把「早上沒吐但是晚上吐了」譯成 No vomit in the morning, but at night.，第二個動作不清楚。
+
+下表是調整後第一次重測，當時尚未加入下一輪對相對日期的修正。帶入數是英文有顯示且對到原文的筆數，並非翻譯準確率。這批文字用於開發，不是獨立驗證集。多症狀的共同時間可能只寫在第一項，仍需核對修飾範圍。未測實體手機或個人紀錄。
+
+| # | 合成原文 | Gemini | 本機 |
+| --- | --- | --- | --- |
+| 1 | 傍晚吃完就吐了 | Vomiting immediately after eating in the early evening | Vomiting immediately after eating in the early evening. |
+| 2 | 傍晚飯後嘔吐 | Vomiting after the meal in the early evening | Vomiting after eating in the early evening. |
+| 3 | 傍晚吃完東西就吐了 | Vomiting immediately after eating in the early evening | Vomiting immediately after eating in the early evening. |
+| 4 | 這幾天胃口變差 | Appetite became worse over these few days | Worsening appetite over the past few days. |
+| 5 | 這幾天食慾下降 | Appetite decreased over these few days | Decreased appetite over the past few days. |
+| 6 | 這幾天不太想吃飯 | Not very interested in eating over these few days | Not very interested in eating over the past few days. |
+| 7 | 昨天晚上沒有吐但有拉肚子 | No vomiting last night but diarrhea | No vomiting last night, but diarrhea. |
+| 8 | 今天沒拉肚子但有軟便 | No diarrhea today but soft stools | No diarrhea today, but soft stools. |
+| 9 | 早晨沒有咳嗽也沒有打噴嚏 | No coughing and no sneezing in the morning | No coughing in the morning, and no sneezing. |
+| 10 | 下午沒有嘔吐但偶爾乾嘔 | No vomiting in the afternoon but occasional retching | No vomiting in the afternoon, but occasional retching. |
+| 11 | 昨天有咳嗽但今天沒咳嗽 | Coughing was present yesterday but no coughing today | Coughing yesterday, but no coughing today. |
+| 12 | 飯後沒吐也沒乾嘔 | No vomiting and no retching after the meal | No vomiting after eating, and no retching. |
+| 13 | 早晨咳嗽而且打噴嚏 | Coughing and sneezing in the morning | Coughing in the morning, and sneezing. |
+| 14 | 最近一直舔毛，還常常抓癢 | Continuous fur licking recently and frequent scratching | Constant fur licking recently, and frequent scratching. |
+| 15 | 上午吐了，下午拉肚子 | Vomited in the morning and diarrhea in the afternoon | Vomiting in the morning, and diarrhea in the afternoon. |
+| 16 | 昨天晚上咳嗽、打噴嚏、乾嘔 | Coughing, sneezing, and retching last night | Coughing last night, sneezing, retching. |
+| 17 | 今天喝水變多但吃飯變少 | Water intake increased today but food intake decreased | Increased water intake today, but decreased food intake. |
+| 18 | 這幾天好像有咳嗽，偶爾打噴嚏 | Seems to have a cough these past few days and occasional sneezing | Possible coughing over the past few days, and occasional sneezing. |
+| 19 | 前天吃完乾糧就吐了 | Vomited immediately after eating dry food the day before yesterday | Vomiting immediately after eating dry food the day before yesterday. |
+| 20 | 早上沒吐但是晚上吐了 | No vomiting in the morning but vomiting in the evening | No vomiting in the morning, but vomiting in the evening. |
+| 21 | 餐後沒有拉肚子也沒有軟便 | No diarrhea and no soft stools after a meal | No diarrhea after eating, and no soft stools. |
+| 22 | 晚上偶爾抓癢，而且一直舔毛 | Occasional scratching in the evening and continuous fur licking | Occasional scratching in the evening, and constant fur licking. |
+| 23 | 今天早上有軟便但沒拉肚子 | Soft stools present this morning but no diarrhea | Soft stools this morning, but no diarrhea. |
+| 24 | 最近食欲變差，喝水變少 | Appetite has become worse recently and water intake has decreased | Worsening appetite recently, and decreased water intake. |
+
+### 追加的 8 句
+
+第一輪 24 句調整後另寫 8 句，先列預期語意，再用同一方式盲測。首次 Gemini 8 句帶入，但第 6 句把早晨補成今天早上。本機 7 句帶入，第 8 句未帶入。修正日期與時段後，同批重測如下。第 2 句 Gemini 重複了時間，第 8 句本機時間位置略生硬。以下保留實際回傳字句。
+
+| 合成原文 | Gemini | 本機 |
+| --- | --- | --- |
+| 今天晚上吃完罐頭就吐了 | Vomiting immediately after eating canned food in the evening today | Vomiting immediately after eating canned food this evening. |
+| 昨天早上沒有乾嘔但有吐 | No retching in the morning yesterday, but vomiting in the morning yesterday | No retching yesterday morning, but vomiting. |
+| 前天有拉肚子，昨天沒拉肚子 | Diarrhea the day before yesterday, no diarrhea yesterday | Diarrhea the day before yesterday, and no diarrhea yesterday. |
+| 傍晚偶爾咳嗽，還一直打噴嚏 | Occasional coughing in the early evening, sneezing throughout the early evening | Occasional coughing in the early evening, and constant sneezing. |
+| 最近吃飯變多但喝水變少 | Increased food intake and decreased water intake recently | Increased food intake recently, but decreased water intake. |
+| 早晨沒抓癢也沒舔毛 | No scratching and no fur licking in the morning | No scratching in the morning, and no fur licking. |
+| 今天好像有軟便 | Seems to have soft stools today | Possible soft stools today. |
+| 昨天傍晚吐了，今天早上打噴嚏 | Vomiting in the early evening yesterday, sneezing in the morning today | Vomiting yesterday early evening, and sneezing this morning. |
+
+完整端對端測試 102 項通過，涵蓋離線重開、手機導覽及列印。追加日期修正後重新建置、執行 159 項單元測試、ESLint、型別檢查和 4 項桌機與手機 Gemini 及英文摘要端對端測試，皆通過。pnpm audit 未報告已知漏洞。
+
+日期調整後再跑最初 24 句，兩條路徑均有 24 筆對應英文，但正式 Gemini 的第 23 句出現不同回覆 Soft stools in the morning but no diarrhea，遺漏「今天」。最後加上日期檢查，用該筆原始合成錯譯模擬伺服器回覆，確認系統拒收後由本機自動填入 Soft stools this morning, but no diarrhea.。最後這個檢查只針對漏日案例重播，沒有再次呼叫正式 API 跑全部 32 句。
+
+## 今日照護、接續病程和雙語就醫
+
+本機建置、型別、ESLint、162 項單元測試與 104 項 Chromium 桌機及模擬手機端對端測試通過。pnpm audit 未報告已知漏洞。含離線重開、手機導覽、附件及列印測試。
+
+隔離的合成日誌先記嘔吐兩次，接續「下午又一次」，再記「晚上沒有再吐了」。重新載入後由首頁直接開啟雙語摘要，確認列出合計三次與晚間未再發生。測試多個可能來源、結案、拆組、超出時限、摘要取消選取及時間未知情形。另用 390 × 844 視窗檢視補記預覽與摘要，確認無水平溢出、可切換完整摘要、篩選待核對譯文、列印隱藏工具列及由七日內回診連至原紀錄。沒有使用實體手機或正式會員資料。未將整份病程傳給外部模型。近況關聯採既有分類與本機規則，不能涵蓋任意口語，次數仍須核對。
+
+## 檢驗報告與歷次數值比較
+
+本機 Node 24，合成資料。pnpm test 通過 165 項，pnpm e2e 通過 108 項（含離線重載、行動版導覽與列印媒體）。最後調整手動輸入、日期防護及檢體選擇後重新建置，桌機與手機模擬的 lab-ocr 共 4 項再次通過。pnpm lint、typecheck、build、audit 通過，稽核未回報已知漏洞。
+
+- 從首頁與新增就醫上傳 JPEG、影像型 PDF 及文字 PDF。檢查核對前禁止儲存、草稿尚未寫入歷史、改值後重新整理與歷次比較、取消改手填不帶回候選值。下載的 JPEG 和文字 PDF 逐位元比對一致。辨識測試攔截外站及 /api/ 請求，未觀察到外送。
+- 單次掃描曾把合成資料 85.5 讀成 855。加入第二次辨識與差異攔截，單元測試覆蓋漏小數、列序變動、日期歧義、不同單位、參考範圍及檢驗方法缺漏。兩次相同也可能有誤，仍須人工核對。
+- Chromium 手機模擬使用檔案注入，未驗證實體相機、手機記憶體、真實院所版面或正式雲端同步。測試結果不代表臨床辨識率。

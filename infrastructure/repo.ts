@@ -44,12 +44,12 @@ export const initial = (): Data => ({
     locale: "zh-TW",
     displayTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     demoMode: false,
-    schemaVersion: 9,
+    schemaVersion: 11,
     preferences: { separateEventIds: [] },
   },
 });
 export function migrate(raw: unknown) {
-  // v8 profiles have no saved translations. Preserve preferences and all records.
+  // Preserve previous translations and source dates. Missing places stay unknown.
   if (
     raw &&
     typeof raw === "object" &&
@@ -57,9 +57,11 @@ export function migrate(raw: unknown) {
     raw.settings &&
     typeof raw.settings === "object" &&
     "schemaVersion" in raw.settings &&
-    raw.settings.schemaVersion === 8
+    (raw.settings.schemaVersion === 10 ||
+      raw.settings.schemaVersion === 8 ||
+      raw.settings.schemaVersion === 9)
   ) {
-    return { ...raw, settings: { ...raw.settings, schemaVersion: 9 } };
+    return { ...raw, settings: { ...raw.settings, schemaVersion: 11 } };
   }
   if (
     raw &&
@@ -80,7 +82,7 @@ export function migrate(raw: unknown) {
       ...raw,
       settings: {
         ...raw.settings,
-        schemaVersion: 9,
+        schemaVersion: 11,
         preferences:
           (raw.settings.schemaVersion === 3 ||
             raw.settings.schemaVersion === 4 ||
@@ -250,6 +252,15 @@ export class Local implements Repository {
     if (this.trial || (!cloud && this.member !== "admin"))
       throw Error("invalid");
     await updateDisplay(this.rev, fn, expected);
+  }
+  async prepareRefresh(blob: Blob, rev: string) {
+    const data = await memberSnapshot(blob);
+    const last = structuredClone(data.events);
+    return () => {
+      this.rev = rev;
+      this.last = last;
+      return data;
+    };
   }
   async read() {
     if (this.temporary) return structuredClone(this.temporary);

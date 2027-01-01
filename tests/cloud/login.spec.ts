@@ -75,3 +75,37 @@ test("the public home offers sign-in and keeps the device journal separate", asy
   await page.getByRole("link", { name: "開啟舊版本機日誌" }).click();
   await expect(page.locator("body")).toContainText("DeviceFixture");
 });
+
+test("slow showcase retains a sign-in action and reads the public head once", async ({
+  page,
+  baseURL,
+}) => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  let reads = 0;
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === baseURL) return route.continue();
+    if (url.pathname !== "/rest/v1/omo_display") return route.abort();
+    reads++;
+    await gate;
+    return route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: [{ rev: crypto.randomUUID(), parts: [] }],
+    });
+  });
+  await page.goto("/");
+  try {
+    await expect(
+      page.locator(".omo-start").getByRole("button", { name: "會員登入" }),
+    ).toBeInViewport();
+    await expect(page.locator(".trial-bar")).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(page.getByText("目前沒有公開紀錄可供體驗。")).toBeVisible();
+  await expect(page.locator(".omo-start")).toHaveCount(0);
+  expect(reads).toBe(1);
+});

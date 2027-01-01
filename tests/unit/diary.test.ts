@@ -59,7 +59,7 @@ it("migrates v3 and round trips separate profiles without cross-pet references",
       }),
     ]),
   );
-  expect(data.settings.schemaVersion).toBe(9);
+  expect(data.settings.schemaVersion).toBe(11);
   const second = { ...blankPet(), name: "Two" };
   data.pets.push(second);
   expect(() => validate(data)).toThrow();
@@ -116,7 +116,7 @@ it("upgrades v4 cat profiles and rejects malformed avatars", async () => {
   data.pets.push(cat);
   const legacy = { ...data, settings: { ...data.settings, schemaVersion: 4 } };
   const result = await restore(new Blob([JSON.stringify(legacy)]));
-  expect(result.settings.schemaVersion).toBe(9);
+  expect(result.settings.schemaVersion).toBe(11);
   expect(result.pets[0]?.avatar).toBe("tabby");
   for (const avatar of [
     "https://example.test/a.jpg",
@@ -142,7 +142,7 @@ it("retains reviewed phases across backup, upgrades 5 and rejects invalid totals
       }),
     ]),
   );
-  expect(old.settings.schemaVersion).toBe(9);
+  expect(old.settings.schemaVersion).toBe(11);
   const sample = "吐了四次，前兩次未消化的食物，後兩次就是汁";
   expect(suggest(sample)?.intent).toBe("vomit");
   const { total, phases } = observation(sample);
@@ -232,7 +232,7 @@ it("uses the pet and local calendar day, respects manual exclusions and ambiguou
       }),
     ]),
   );
-  expect(six.settings.schemaVersion).toBe(9);
+  expect(six.settings.schemaVersion).toBe(11);
   const result = await restore(
     await backup({ ...six, pets: [cat], events: [linked, visit] }),
   );

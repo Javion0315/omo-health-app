@@ -23,7 +23,11 @@ export function homeDrafts(
   const fileOnly = hasFiles && !text.trim();
   const care = careInfo(text);
   const medical = care.visit || care.onlyMedication;
-  const parts = medical ? [text] : clauses(text);
+  const appearanceNote =
+    /^(?:剛剛|剛才|今天|早上|下午|晚上)?又(?:嘔吐|吐)了?(?:[一二兩三四五六七八九十1-9]次)?[，,]這次是([^，,。！？]{1,160})[。]?$/.exec(
+      text.trim(),
+    );
+  const parts = medical || appearanceNote ? [text] : clauses(text);
   if ((!text.trim() && !fileOnly) || parts.length > 10 || text.length > 3000)
     return [];
   const rows = drafts(parts.length > 1 ? parts : [text], base);
@@ -76,11 +80,12 @@ export function homeDrafts(
           ? label(care.type, lang)
           : f.reason ||
             (care.prescription ? label("prescriptions", lang) : "")),
-      appearance: "",
+      appearance: kind === "vomit" ? (appearanceNote?.[1] ?? "") : "",
       weight: f.weight ? String(f.weight.value) : "",
       weightUnit: f.weight?.unit ?? "kg",
       temperature: f.temperatureC ? String(f.temperatureC) : "",
       treatments: f.treatments || "",
+      labText: "",
       prescription: single.prescription,
       medicine: single.medication,
     };
@@ -154,6 +159,7 @@ export function homeEntries(
       notes: d.notes,
       details: {
         clinicName: d.clinic,
+        ...(d.labText ? { laboratoryResults: d.labText } : {}),
         reason: d.reason,
         ...(d.temperature !== ""
           ? { temperatureC: Number(d.temperature) }

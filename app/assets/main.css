@@ -1078,3 +1078,92 @@ nav .new.active {
     flex-wrap: wrap;
   }
 }
+
+/* Keep navigation and local operation feedback independent of network sync. */
+.route-line {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 3px;
+  pointer-events: none;
+  z-index: 12;
+  transform-origin: left;
+  background: linear-gradient(90deg, var(--sage), var(--forest));
+  opacity: 0;
+}
+.toast {
+  pointer-events: none;
+  z-index: 12;
+}
+.alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 13;
+}
+.alert .dismiss-error {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-size: 1.4rem;
+  padding: 0;
+  min-width: 44px;
+  justify-content: center;
+}
+.account-progress {
+  display: flex;
+  align-items: center;
+  color: var(--forest);
+}
+@keyframes route-arrival {
+  from {
+    transform: scaleX(0.08);
+    opacity: 1;
+  }
+  70% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    translate: 0 -5px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .route-line {
+    animation: route-arrival 0.32s ease-out;
+  }
+  .toast:not(.saving-progress),
+  .alert {
+    animation: notice-in 0.15s ease-out;
+  }
+  button:enabled,
+  nav a,
+  .quick a {
+    transition:
+      background-color 0.14s,
+      color 0.14s,
+      box-shadow 0.14s;
+  }
+  button:enabled:active,
+  nav a:active,
+  .quick a:active {
+    box-shadow: inset 0 0 0 100px #355c4d18;
+  }
+}
+@media print {
+  .route-line,
+  .account-progress,
+  .saving-progress {
+    display: none;
+  }
+}

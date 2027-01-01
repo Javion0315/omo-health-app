@@ -1,0 +1,124 @@
+/* Inline this small shell before Vue and the journal are available. */
+.omo-start {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  box-sizing: border-box;
+  display: grid;
+  overflow: auto;
+  overscroll-behavior: contain;
+  justify-items: center;
+  align-content: safe center;
+  padding: calc(24px + env(safe-area-inset-top)) 20px
+    calc(24px + env(safe-area-inset-bottom));
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    #fffef9,
+    #f8f7f2 64%,
+    #edf2e9
+  );
+  color: #355c4d;
+  text-align: center;
+  font:
+    15px/1.6 system-ui,
+    sans-serif;
+}
+.omo-start img {
+  width: clamp(100px, 22vh, 158px);
+  height: auto;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: #f8f7f2;
+  padding: 5px;
+  box-shadow: 0 0 0 1px #d2dfd4, 0 0 0 7px #fffdf6, 0 0 0 8px #e5e9dd;
+  animation: omo-breathe 3s ease-in-out infinite;
+}
+.omo-start strong {
+  font:
+    600 29px/1.4 Georgia,
+    serif;
+  margin: 21px 0 4px;
+}
+.omo-start span {
+  color: #52685c;
+  letter-spacing: 0.045em;
+}
+.omo-trail {
+  display: flex;
+  align-items: center;
+  gap: 19px;
+  height: 48px;
+  margin: 8px 0;
+}
+.omo-trail i {
+  position: relative;
+  width: 12px;
+  height: 10px;
+  background: currentColor;
+  border-radius: 65% 65% 45% 45%;
+  transform: translateY(6px) rotate(57deg);
+  animation: omo-step 1.85s ease-in-out infinite both;
+  animation-delay: -0.38s;
+}
+.omo-trail i::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -4px;
+  width: 4px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow:
+    4px -4px,
+    10px -4px,
+    14px 0;
+}
+.omo-trail i:nth-child(even) {
+  transform: translateY(-5px) rotate(90deg);
+}
+.omo-trail i:nth-child(2) {
+  animation-delay: -0.18s;
+}
+.omo-trail i:nth-child(3) {
+  animation-delay: 0.02s;
+}
+.omo-trail i:nth-child(4) {
+  animation-delay: 0.22s;
+}
+.omo-start .omo-retry {
+  color: #355c4d;
+  text-decoration: underline;
+  animation: omo-delay 12s step-end both;
+}
+@keyframes omo-delay {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
+@keyframes omo-step {
+  0%,
+  65%,
+  100% {
+    opacity: 0.18;
+  }
+  20%,
+  35% {
+    opacity: 1;
+  }
+}
+@keyframes omo-breathe {
+  50% {
+    transform: translateY(-4px) scale(1.025);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .omo-start img,
+  .omo-trail i {
+    animation: none;
+  }
+}

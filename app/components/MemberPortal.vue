@@ -42,7 +42,7 @@ async function openCloud() {
     return;
   busy.value = true;
   try {
-    await unlock(entered.value);
+    await unlock(entered.value, prepareRefresh);
     await repo.open(db);
     if (firstUse.value) {
       const initialData = await repo.read();
@@ -72,7 +72,7 @@ async function openCloud() {
     busy.value = false;
   }
 }
-import { useMembers, repo } from "../store";
+import { useMembers, useHealth, repo } from "../store";
 import {
   visible,
   makeCard,
@@ -84,6 +84,25 @@ import { label } from "../../domain/words";
 import { uid } from "../../domain/model";
 import type { MemberView } from "../../domain/member";
 const db = useMembers();
+const health = useHealth();
+const route = useRoute();
+async function prepareRefresh(blob: Blob, rev: string) {
+  const apply = await repo.prepareRefresh(blob, rev);
+  return () => {
+    if (
+      !health.ready ||
+      health.busy ||
+      health.creating ||
+      health.homeDraft ||
+      route.path !== "/" ||
+      health.review ||
+      health.noteReview
+    )
+      return false;
+    health.data = apply();
+    return true;
+  };
+}
 const en = ref(new URLSearchParams(location.search).get("lang") === "en"),
   t = (a: string, b: string) => (en.value ? b : a);
 const checking = ref(true);
@@ -254,11 +273,15 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div v-if="checking" class="resume" role="status" aria-live="polite">
-    <img src="/icons/512.png" alt="" width="72" height="72" />
-    <strong>OmoHealth</strong>
-    <span>{{ t("正在開啟日誌…", "Opening journal…") }}</span>
-  </div>
+  <StartupScreen
+    v-if="checking || (busy && needsKey)"
+    :english="en"
+    :message="
+      needsKey
+        ? t('正在開啟私人日誌…', 'Opening your private journal…')
+        : t('正在確認登入狀態…', 'Checking your session…')
+    "
+  />
   <NuxtPage v-else-if="ready && db.user" />
   <main
     v-else
@@ -268,7 +291,7 @@ onUnmounted(() => {
   >
     <header>
       <a class="identity" href="/" aria-label="OmoHealth"
-        ><img src="/icons/512.png" width="58" height="58" alt="" />OmoHealth</a
+        ><img src="/icons/180.png" width="58" height="58" alt="" />OmoHealth</a
       ><button
         @click="
           stop();
@@ -547,23 +570,6 @@ onUnmounted(() => {
   </main>
 </template>
 <style scoped>
-.resume {
-  min-height: 100dvh;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 8px;
-  color: var(--forest);
-}
-.resume strong {
-  font:
-    600 24px Lora,
-    serif;
-}
-.resume span {
-  font-size: 14px;
-  color: var(--muted);
-}
 .members {
   max-width: 680px;
   margin: auto;

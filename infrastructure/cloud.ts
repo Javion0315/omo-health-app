@@ -103,7 +103,7 @@ function api() {
   return client;
 }
 export const status = ref<
-  "ready" | "pending" | "saving" | "failed" | "conflict" | "new"
+  "ready" | "refreshing" | "pending" | "saving" | "failed" | "conflict" | "new"
 >("ready");
 export const account = ref("");
 export const needsKey = ref(false);
@@ -119,6 +119,20 @@ type Pending = {
   progress?: Blob;
 };
 const queue = local.table<Pending, string>("outbox");
+// Disposable, confirmed snapshots are independent of the durable upload queue.
+// Dropping this database must never drop an unsynced edit or upload checkpoint.
+const mirror = new Dexie("omo-confirmed-v1");
+mirror.version(1).stores({ snapshots: "id" });
+type Copy = Pick<Pending, "id" | "rev" | "payload">;
+const copies = mirror.table<Copy, string>("snapshots");
+async function keep(copy: Copy) {
+  try {
+    await copies.put(copy);
+  } catch {
+    // A full device must not block a successful commit or serve the older copy.
+    await copies.delete(copy.id).catch(() => {});
+  }
+}
 let user = "",
   admin = false;
 let key: CryptoKey | undefined;
@@ -188,20 +202,28 @@ async function checkSnapshot(data: Snapshot) {
 export async function trialCards(): Promise<Snapshot> {
   if (!trial) throw Error("invalid");
   if (!client) return { cards: [], profiles: [] };
-  const head = await publicHead();
-  return head ? readShowcase(head.rev) : { cards: [], profiles: [] };
+  return loadShowcase(await publicHead());
 }
 async function identify(identity: { id: string; email?: string }) {
   user = identity.id;
   account.value = identity.email || "";
-  const role = await api()
-    .from("omo_admins")
-    .select("user_id")
-    .eq("user_id", user)
-    .maybeSingle();
+  const [role, existing, waiting] = await Promise.all([
+    api()
+      .from("omo_admins")
+      .select("user_id")
+      .eq("user_id", user)
+      .maybeSingle(),
+    copies
+      .where(":id")
+      .equals(cacheId())
+      .count()
+      .catch(() => undefined)
+      .then(async (count) => !!count || !!(await privateHead())),
+    queue.get(cacheId()),
+  ]);
   if (role.error) throw role.error;
   admin = !!role.data;
-  firstUse.value = !(await privateHead()) && !(await queue.get(cacheId()));
+  firstUse.value = !existing && !waiting;
   needsKey.value = true;
 }
 export async function rememberJournal(code: string) {
@@ -274,6 +296,7 @@ export async function cloudAction(action: string, payload?: unknown) {
     account.value = "";
     current = undefined;
     key = undefined;
+    prepareUpdate = undefined;
     needsKey.value = false;
     known = [];
     refs = {};
@@ -284,13 +307,22 @@ export async function cloudAction(action: string, payload?: unknown) {
 async function download(bucket: string, parts: string[], decrypt = false) {
   const pieces: Blob[] = [];
   let bytesRead = 0;
-  for (const part of parts) {
-    if (decrypt && !part.startsWith(user + "/")) throw Error("invalid");
-    const r = await api().storage.from(bucket).download(part);
-    if (r.error) throw r.error;
-    bytesRead += r.data.size;
-    if (bytesRead > 180000000 || r.data.size > 5000000) throw Error("limit");
-    pieces.push(decrypt ? await unseal(key!, part, r.data) : r.data);
+  if (decrypt && parts.some((part) => !part.startsWith(user + "/")))
+    throw Error("invalid");
+  // Keep the original order while bounding in-flight memory on phones.
+  const width = decrypt ? 1 : 3;
+  for (let i = 0; i < parts.length; i += width) {
+    const batch = await Promise.all(
+      parts.slice(i, i + width).map(async (part) => {
+        const r = await api().storage.from(bucket).download(part);
+        if (r.error) throw r.error;
+        bytesRead += r.data.size;
+        if (bytesRead > 180000000 || r.data.size > 5000000)
+          throw Error("limit");
+        return decrypt ? unseal(key!, part, r.data) : r.data;
+      }),
+    );
+    pieces.push(...batch);
   }
   return new Blob(pieces);
 }
@@ -334,47 +366,116 @@ const sha = async (b: Blob) =>
     ),
     (n) => n.toString(16).padStart(2, "0"),
   ).join("");
-export async function unlock(code: string) {
-  key = await recoveryKey(code);
-  const remote = await privateHead();
-  const waiting = await queue.get(cacheId());
-  current = undefined;
-  refs = {};
-  known = remote?.objects ?? [];
-  base = remote?.rev ?? null;
-  if (remote) {
-    const meta = manifest.parse(
-      JSON.parse(await (await download(PRIVATE, remote.parts, true)).text()),
-    );
-    if (meta.rev !== remote.rev) throw Error("invalid");
-    refs = meta.refs;
-    if (!waiting) {
-      const pieces: Blob[] = [];
-      let size = 0;
-      const chunks = meta.snapshot.split(",");
-      if (chunks.length > 40) throw Error("limit");
-      for (const id of chunks) {
-        const paths = refs[id];
+type Vault = z.infer<typeof vault>;
+async function metadata(remote: Vault) {
+  const meta = manifest.parse(
+    JSON.parse(await (await download(PRIVATE, remote.parts, true)).text()),
+  );
+  if (meta.rev !== remote.rev) throw Error("invalid");
+  return meta;
+}
+async function fetchSnapshot(remote: Vault, previous?: Blob) {
+  const meta = await metadata(remote);
+  const chunks = meta.snapshot.split(",");
+  if (chunks.length > 40) throw Error("limit");
+  // Only reuse identical authenticated bytes, even if chunk positions changed.
+  const reuse = new Map<string, Blob>();
+  if (previous) {
+    for (let i = 0; i < previous.size; i += 4000000) {
+      const part = previous.slice(i, i + 4000000);
+      reuse.set(await sha(part), part);
+    }
+  }
+  const pieces: Blob[] = [];
+  let size = 0;
+  for (let i = 0; i < chunks.length; i += 3) {
+    const batch = await Promise.all(
+      chunks.slice(i, i + 3).map(async (id) => {
+        const paths = meta.refs[id];
         if (!paths) throw Error("invalid");
-        const data = await download(PRIVATE, paths, true);
+        const data = reuse.get(id) ?? (await download(PRIVATE, paths, true));
         size += data.size;
         if (size > 160000000 || data.size > 4000000) throw Error("limit");
         if ((await sha(data)) !== id) throw Error("invalid");
-        pieces.push(data);
-      }
-      current = { rev: remote.rev, blob: new Blob(pieces) };
-    }
+        return data;
+      }),
+    );
+    pieces.push(...batch);
   }
+  return { rev: remote.rev, blob: new Blob(pieces), refs: meta.refs };
+}
+async function encryptedCopy(
+  secret: CryptoKey,
+  id: string,
+  row: { rev: string; blob: Blob },
+): Promise<Copy> {
+  return {
+    id,
+    rev: row.rev,
+    payload: await seal(secret, id + "/" + row.rev + "/snapshot", row.blob),
+  };
+}
+type Prepare = (blob: Blob, rev: string) => Promise<() => boolean>;
+let prepareUpdate: Prepare | undefined;
+export async function unlock(code: string, prepare: Prepare) {
+  const id = cacheId();
+  const secret = await recoveryKey(code);
+  key = secret;
+  prepareUpdate = prepare;
+  current = undefined;
+  refs = {};
+  known = [];
+  base = null;
+  const waiting = await queue.get(id);
   if (waiting) {
     const data = await unpack(waiting);
     current = { rev: waiting.rev, blob: data.blob };
-    status.value =
-      base === waiting.base ||
-      base === waiting.rev ||
-      (base && data.parents.includes(base))
-        ? "pending"
-        : "conflict";
-  } else status.value = "ready";
+    base = waiting.base;
+    firstUse.value = false;
+    status.value = "pending";
+    needsKey.value = false;
+    return;
+  }
+  const saved = await copies.get(id).catch(() => undefined);
+  if (saved) {
+    try {
+      const rev = z.uuid().parse(saved.rev);
+      if (saved.payload.size > 160000028) throw Error("limit");
+      const blob = await unseal(
+        secret,
+        id + "/" + rev + "/snapshot",
+        saved.payload,
+      );
+      await prepare(blob, rev);
+      current = { rev, blob };
+      base = rev;
+      status.value = "refreshing";
+      needsKey.value = false;
+      return;
+    } catch {
+      // A wrong key or damaged local copy cannot replace the server version.
+    }
+  }
+  const remote = await privateHead();
+  if (!remote && !firstUse.value) throw Error("invalid");
+  known = remote?.objects ?? [];
+  base = remote?.rev ?? null;
+  if (remote) {
+    const row = await fetchSnapshot(remote);
+    await prepare(row.blob, row.rev);
+    current = row;
+    refs = row.refs;
+    firstUse.value = false;
+    const copy = await encryptedCopy(secret, id, row);
+    await navigator.locks.request(id + "/outbox", async () => {
+      if (
+        !(await queue.get(id)) &&
+        (await copies.get(id).catch(() => undefined))?.rev === saved?.rev
+      )
+        await keep(copy);
+    });
+  }
+  status.value = "ready";
   needsKey.value = false;
 }
 export function cloudRead(owner: string) {
@@ -482,6 +583,11 @@ export async function readCards(expected: string) {
 export async function readShowcase(expected: string): Promise<Snapshot> {
   const row = await publicHead();
   if ((row?.rev ?? "") !== expected) throw Error("stale");
+  return loadShowcase(row);
+}
+async function loadShowcase(
+  row: z.infer<typeof head> | null,
+): Promise<Snapshot> {
   if (!row?.parts.length) return { cards: [], profiles: [] };
   const raw = JSON.parse(await (await download(PUBLIC, row.parts)).text());
   const shared = Array.isArray(raw)
@@ -650,8 +756,12 @@ async function commit(item?: Pending, display?: Display) {
       await navigator.locks.request(item.id + "/outbox", async () => {
         if (secret !== key || item.id !== cacheId()) throw Error("stale");
         const latest = await queue.get(item.id);
-        if (latest?.rev === item.rev) await queue.delete(item.id);
-        else if (
+        if (latest?.rev === item.rev) {
+          if (item.changes)
+            await keep({ id: item.id, rev: item.rev, payload: item.payload });
+          else await copies.delete(item.id).catch(() => {});
+          await queue.delete(item.id);
+        } else if (
           latest &&
           (await readChanges(latest)).parents.includes(item.rev)
         )
@@ -676,43 +786,89 @@ async function commit(item?: Pending, display?: Display) {
     throw e;
   }
 }
+async function pull(remote: Vault, secret: CryptoKey, id: string) {
+  const before = current;
+  const prepare = prepareUpdate;
+  if (!before || !prepare) throw Error("stale");
+  status.value = "refreshing";
+  const row = await fetchSnapshot(remote, before.blob);
+  const apply = await prepare(row.blob, row.rev);
+  const copy = await encryptedCopy(secret, id, row);
+  await navigator.locks.request(id + "/outbox", async () => {
+    if (secret !== key || id !== cacheId()) return;
+    if (before !== current || (await queue.get(id))) throw Error("stale");
+    await keep(copy);
+    if (secret !== key || id !== cacheId()) return;
+    // Do not change the editor's revision or selected pet under an open draft.
+    if (!apply()) {
+      status.value = "new";
+      return;
+    }
+    current = row;
+    base = row.rev;
+    known = remote.objects;
+    refs = row.refs;
+    status.value = "ready";
+  });
+}
 export async function syncCloud() {
-  if (!user || !key || needsKey.value || status.value === "saving") return;
+  if (
+    !user ||
+    !key ||
+    needsKey.value ||
+    ["saving", "new", "conflict"].includes(status.value)
+  )
+    return;
   const id = cacheId(),
     secret = key;
   return navigator.locks.request(id, async () => {
     try {
       while (secret === key && id === cacheId()) {
+        if (["new", "conflict"].includes(status.value)) return;
         const item = await queue.get(id);
         if (item && item.rev !== current?.rev) throw Error("stale");
         if (!navigator.onLine) {
           if (item) status.value = "pending";
+          else if (status.value === "refreshing") status.value = "failed";
           return;
         }
-        status.value = "saving";
-        const rev = (await privateHead())?.rev ?? null;
+        if (item) status.value = "saving";
+        const remote = await privateHead();
+        const rev = remote?.rev ?? null;
         if (secret !== key || id !== cacheId()) return;
         if (!item) {
           if (await queue.get(id)) continue;
-          status.value = rev === base ? "ready" : "new";
+          if (remote && rev !== base) await pull(remote, secret, id);
+          else status.value = rev === base ? "ready" : "new";
           return;
         }
         if (rev === item.rev) {
           // The server accepted a previous attempt but the reply was lost.
           await navigator.locks.request(id + "/outbox", async () => {
-            if ((await queue.get(id))?.rev === rev) await queue.delete(id);
+            if ((await queue.get(id))?.rev === rev) {
+              if (item.changes)
+                await keep({ id, rev: item.rev, payload: item.payload });
+              else await copies.delete(id).catch(() => {});
+              await queue.delete(id);
+            }
           });
-          if (base !== rev) {
-            status.value = "new";
-            return;
-          }
+          base = rev;
+          known = [];
+          refs = {};
         } else {
-          if (
-            rev !== base ||
-            (item.base !== rev &&
-              (!rev || !(await readChanges(item)).parents.includes(rev)))
-          )
-            throw Error("stale");
+          if (rev !== base || item.base !== rev) {
+            if (!rev || !(await readChanges(item)).parents.includes(rev))
+              throw Error("stale");
+            base = rev;
+            known = [];
+            refs = {};
+          }
+          if (remote && !known.length) {
+            const meta = await metadata(remote);
+            if (secret !== key || id !== cacheId()) return;
+            refs = meta.refs;
+            known = remote.objects;
+          }
           await commit(item);
         }
         if (!(await queue.get(id))) {
@@ -764,6 +920,7 @@ export async function discardPending() {
         const item = await queue.get(cacheId());
         if (!item || item.rev !== current?.rev) return [];
         const names = Object.values(await readProgress(item));
+        await copies.delete(item.id);
         await queue.delete(item.id);
         return names;
       },

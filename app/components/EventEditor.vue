@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { residence, locationOf, deviceZone } from "../../domain/places";
+import type { Place } from "../../domain/model";
 import { documentKind, type HomeFile } from "../../domain/homeFiles";
 import { inspectReports } from "../../infrastructure/visitReports";
+import LabReview from "./LabReview.vue";
 import ReportHint from "./ReportHint.vue";
 import EntryWhen from "./EntryWhen.vue";
 import { cloud } from "../../infrastructure/cloud";
@@ -46,10 +49,29 @@ const rowId = old?.id || uid(),
         : cats.find((k) => k === query.cat) || "symptom"),
   );
 const timezone = ref(
-    old?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    old?.timezone || residence(s.pet!)?.timezone || deviceZone(),
   ),
   local = ref(wall(old?.occurredAt || now(), timezone.value)),
   notes = ref(old?.notes || "");
+const placeOverride = ref<Place | null>();
+const placeDefault = computed(() =>
+  old
+    ? old.location
+      ? { ...old.location, timezone: old.timezone }
+      : undefined
+    : residence(s.pet!, local.value),
+);
+const eventPlace = computed(() =>
+  placeOverride.value === undefined ? placeDefault.value : placeOverride.value,
+);
+watch(
+  [() => eventPlace.value?.timezone, placeOverride],
+  () => {
+    timezone.value =
+      eventPlace.value?.timezone ?? old?.timezone ?? deviceZone();
+  },
+  { flush: "sync" },
+);
 const defaults: Record<string, Record<string, string>> = {
   elimination:
     query.kind === "urine" || query.kind === "stool"
@@ -376,6 +398,35 @@ function returnToSource() {
   } else router.replace(back);
 }
 const reports = shallowReactive(new Map<string, HomeFile>());
+const labResults = reactive(new Map<string, string>());
+const pendingLabs = reactive(new Set<string>());
+function setPending(id: string, pending: boolean) {
+  if (pending) pendingLabs.add(id);
+  else pendingLabs.delete(id);
+}
+const combinedLabs = computed(() =>
+  [
+    String(d.value.laboratoryResults ?? ""),
+    ...files.value.map((f) => labResults.get(f.id)),
+  ]
+    .filter(Boolean)
+    .join("\n"),
+);
+const labBlocked = computed(
+  () =>
+    isVisit.value && (pendingLabs.size > 0 || combinedLabs.value.length > 3000),
+);
+function acceptLab(
+  file: FileRow,
+  text: string,
+  fields: NonNullable<HomeFile["report"]>,
+) {
+  labResults.set(file.id, text);
+  if (!text) return;
+  fillReport({ file, target: 0, report: fields });
+  if (!d.value.reason && !touched.has("reason"))
+    d.value.reason = tr("檢查報告", "Laboratory report");
+}
 function fillReport(info: HomeFile) {
   const r = info.report;
   if (!r || !isVisit.value) return;
@@ -471,6 +522,7 @@ async function save() {
   if (
     s.busy ||
     loading.value ||
+    labBlocked.value ||
     pasted.value.trim() ||
     mismatch.value ||
     multipleDates.value
@@ -489,6 +541,8 @@ async function save() {
         .filter((k) => d.value[k] !== undefined && d.value[k] !== "")
         .map((k) => [k, d.value[k]]),
     );
+    if (isVisit.value && combinedLabs.value)
+      details.laboratoryResults = combinedLabs.value;
     if (category.value === "symptom" && other.value && custom.value.trim())
       details.customSymptom = custom.value.trim();
     if (category.value === "weight" && !withVisit.value && visitId.value)
@@ -500,6 +554,7 @@ async function save() {
       const base = {
         occurredAt,
         timezone: timezone.value,
+        ...(eventPlace.value ? { location: locationOf(eventPlace.value) } : {}),
         petId: s.pet!.id,
         isDemo: s.pet!.isDemo,
         notes: "",
@@ -600,7 +655,11 @@ async function save() {
       category: category.value,
       occurredAt,
       timezone: timezone.value,
+      ...(eventPlace.value ? { location: locationOf(eventPlace.value) } : {}),
       notes: notes.value,
+      ...(old?.originalNote !== undefined
+        ? { originalNote: old.originalNote }
+        : {}),
       details,
       createdAt: old?.createdAt || now(),
       updatedAt: now(),
@@ -626,7 +685,7 @@ async function save() {
   }
 }
 function erase() {
-  if (confirm(t("sure")))
+  if (!s.busy && !loading.value && confirm(t("sure")))
     s.run(
       async () => {
         await repo.delete(rowId);
@@ -643,6 +702,7 @@ watch(
   [
     local,
     timezone,
+    placeOverride,
     notes,
     drafts,
     files,
@@ -841,7 +901,12 @@ const extra = (k: string) =>
 </script>
 <template>
   <section class="narrow">
-    <button type="button" class="textlink" @click="returnToSource">
+    <button
+      type="button"
+      class="textlink"
+      :disabled="s.busy || loading"
+      @click="returnToSource"
+    >
       <ArrowLeft />{{
         old ? tr("返回上一頁", "Back") : t(isVisit ? "medical" : "records")
       }}
@@ -899,7 +964,7 @@ const extra = (k: string) =>
       >
     </div>
     <p v-else-if="!old && id !== 'new'">{{ t("empty") }}</p>
-    <form v-else class="panel" @submit.prevent="save">
+    <form v-else class="panel" :inert="!!s.operation" @submit.prevent="save">
       <details
         class="assist mb-5"
         v-if="repo.trial && old && s.originals.get(old.id)"
@@ -1012,7 +1077,7 @@ const extra = (k: string) =>
           "
           type="submit"
           class="primary care-save"
-          :disabled="s.busy || loading"
+          :disabled="s.busy || loading || labBlocked"
         >
           {{ tr("確認並記錄", "Confirm entry") }}
         </button>
@@ -1087,6 +1152,14 @@ const extra = (k: string) =>
             @remove="removeVisitFile(i)"
             @classify="f.documentType = $event as FileRow['documentType']"
           />
+          <LabReview
+            :a="reports.get(f.id) ?? { file: f, target: 0 }"
+            :auto="reports.has(f.id)"
+            :day="local.slice(0, 10)"
+            :accepted="labResults.get(f.id)"
+            @pending="setPending(f.id, $event)"
+            @accept="(text, info) => acceptLab(f, text, info)"
+          />
           <ReportHint
             v-if="reports.has(f.id)"
             :a="reports.get(f.id)!"
@@ -1094,6 +1167,19 @@ const extra = (k: string) =>
             @apply="fillReport(reports.get(f.id)!)"
           />
         </template>
+        <p v-if="labBlocked" role="status">
+          {{
+            pendingLabs.size
+              ? tr(
+                  "請核對檢驗數值或取消核對後再儲存。",
+                  "Review or cancel lab values before saving.",
+                )
+              : tr(
+                  "檢驗文字超過 3,000 字，請分開記錄。",
+                  "Lab text exceeds 3,000 characters. Split the report.",
+                )
+          }}
+        </p>
         <details v-if="previousFields.length" class="mt-3">
           <summary>
             {{ tr("已記錄的分項內容", "Saved structured details") }} ({{
@@ -1168,7 +1254,7 @@ const extra = (k: string) =>
         v-if="quickReview"
         class="primary quick-confirm"
         type="submit"
-        :disabled="s.busy || loading"
+        :disabled="s.busy || loading || labBlocked"
       >
         {{ tr("確認並記錄", "Confirm and save entry") }}
       </button>
@@ -1268,7 +1354,14 @@ const extra = (k: string) =>
           @click="expanded = !expanded"
         >
           {{ expanded ? "−" : "+" }} {{ t("details") }}</button
-        ><label v-show="expanded" class="order-2"
+        ><RecordPlace
+          v-show="expanded || s.pet?.residences?.length || old?.location"
+          v-model="placeOverride"
+          :suggestion="placeDefault"
+          :fallback="old?.timezone"
+          class="order-2"
+        />
+        <label v-show="expanded && !eventPlace" class="order-2"
           >{{ t("timezone")
           }}<input
             v-model="timezone"
@@ -1554,6 +1647,14 @@ const extra = (k: string) =>
           >{{ t("notes") }}<textarea v-model="notes" maxlength="3000" />
         </label>
       </div>
+      <details v-if="old?.originalNote" data-testid="original-note">
+        <summary>
+          {{ tr("查看修正前原文", "View original note before correction") }}
+        </summary>
+        <p style="white-space: pre-wrap; overflow-wrap: anywhere">
+          {{ old.originalNote }}
+        </p>
+      </details>
       <details
         v-if="
           vomit &&
@@ -1742,7 +1843,12 @@ const extra = (k: string) =>
         <button
           class="primary"
           :disabled="
-            s.busy || loading || mismatch || !!pasted.trim() || multipleDates
+            s.busy ||
+            loading ||
+            labBlocked ||
+            mismatch ||
+            !!pasted.trim() ||
+            multipleDates
           "
         >
           {{
@@ -1750,11 +1856,18 @@ const extra = (k: string) =>
           }}</button><button
           type="button"
           class="outline"
+          :disabled="s.busy || loading"
           @click="returnToSource"
         >
           {{ t("cancel") }}</button
-        ><button v-if="old" type="button" class="danger" @click="erase">
-          <Trash2 />{{ t("delete") }}
+        ><button
+          v-if="old"
+          type="button"
+          class="danger"
+          :disabled="s.busy || loading || labBlocked"
+          @click="erase"
+        >
+          <Trash2 />{{ t(s.operation === "deleting" ? "deleting" : "delete") }}
         </button>
       </div>
     </form>

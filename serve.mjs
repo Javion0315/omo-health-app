@@ -34,7 +34,7 @@ http
     if (hosted) {
       if (
         !["localhost:3000", "127.0.0.1:3000"].includes(req.headers.host) ||
-        req.url.startsWith("/api/")
+        (req.url.startsWith("/api/") && req.url !== "/api/translate")
       )
         return res.writeHead(403).end();
     }
@@ -52,6 +52,32 @@ http
         url.split("/").includes("..")
       )
         return res.writeHead(404).end();
+    }
+    if (req.url.split("?")[0] === "/api/translate") {
+      if (
+        !["127.0.0.1", "localhost"].includes(req.headers.host?.split(":")[0]) ||
+        req.headers["transfer-encoding"] ||
+        Number(req.headers["content-length"] || 0) > 4096
+      ) {
+        return res.writeHead(400, { "Cache-Control": "no-store" }).end();
+      }
+      try {
+        const { default: api } = await import("./api/translate.ts");
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const response = await api.fetch(
+          new Request("http://" + req.headers.host + req.url, {
+            method: req.method,
+            headers: req.headers,
+            body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
+          }),
+        );
+        return res
+          .writeHead(response.status, Object.fromEntries(response.headers))
+          .end(await response.text());
+      } catch {
+        return res.writeHead(503, { "Cache-Control": "no-store" }).end();
+      }
     }
     if (req.url.split("?")[0] === "/api/organize") {
       res.writeHead(410, { "Cache-Control": "private, no-store" }).end();

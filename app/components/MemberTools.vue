@@ -16,6 +16,10 @@ const stateText = computed(
   () =>
     ({
       ready: tr("已同步", "Synced"),
+      refreshing: tr(
+        "先顯示本機紀錄，正在檢查雲端更新",
+        "Showing local records · Checking for cloud updates",
+      ),
       pending: tr("已在裝置加密，等待同步", "Encrypted on device · Pending"),
       saving: tr(
         "背景同步中，可繼續新增紀錄",
@@ -26,8 +30,8 @@ const stateText = computed(
         "Sync failed. Retry to apply removals.",
       ),
       new: tr(
-        "另一台裝置已更新，請重新登入載入。",
-        "Updated elsewhere. Sign in again to refresh.",
+        "雲端有新版，請先保留草稿再重新載入。",
+        "Cloud update available. Keep a copy of your draft before reloading.",
       ),
       conflict: tr(
         "裝置與雲端都有更新。請先匯出本機備份，避免遺失修改。",
@@ -639,54 +643,62 @@ async function importData(e: Event) {
   const file = input.files?.[0];
   input.value = "";
   if (!file) return;
-  await s.run(async () => {
-    const incoming = await restore(file);
-    const pets = incoming.pets.filter((p) => !p.isDemo);
-    const events = incoming.events.filter((e) => !e.isDemo);
-    if (!pets.length) throw Error("invalid");
-    const pairs = new Map<string, string>();
-    for (const pet of pets) {
-      const existing = s.personalPets.filter(
-        (p) => p.name.toLowerCase() === pet.name.toLowerCase(),
-      );
+  await s.run(
+    async () => {
+      const incoming = await restore(file);
+      const pets = incoming.pets.filter((p) => !p.isDemo);
+      const events = incoming.events.filter((e) => !e.isDemo);
+      if (!pets.length) throw Error("invalid");
+      const pairs = new Map<string, string>();
+      for (const pet of pets) {
+        const existing = s.personalPets.filter(
+          (p) => p.name.toLowerCase() === pet.name.toLowerCase(),
+        );
+        if (
+          existing.length === 1 &&
+          existing[0]!.id !== pet.id &&
+          confirm(
+            tr(
+              "將「" +
+                pet.name +
+                "」的日誌併入目前同名貓咪並保留目前檔案？取消會另建貓咪。",
+              "Merge records for " +
+                pet.name +
+                " into the existing profile? Cancel to create a separate cat.",
+            ),
+          )
+        )
+          pairs.set(pet.id, existing[0]!.id);
+      }
       if (
-        existing.length === 1 &&
-        existing[0]!.id !== pet.id &&
-        confirm(
+        !confirm(
           tr(
-            "將「" +
-              pet.name +
-              "」的日誌併入目前同名貓咪並保留目前檔案？取消會另建貓咪。",
-            "Merge records for " +
-              pet.name +
-              " into the existing profile? Cancel to create a separate cat.",
+            "匯入 " +
+              events.length +
+              " 筆私人紀錄及其附件？保留現有資料，遇到重複編號會整批取消。",
+            "Import " +
+              events.length +
+              " private entries and attachments? Existing records stay. Duplicate IDs cancel the import.",
           ),
         )
       )
-        pairs.set(pet.id, existing[0]!.id);
-    }
-    if (
-      !confirm(
-        tr(
-          "匯入 " +
-            events.length +
-            " 筆私人紀錄及其附件？保留現有資料，遇到重複編號會整批取消。",
-          "Import " +
-            events.length +
-            " private entries and attachments? Existing records stay. Duplicate IDs cancel the import.",
-        ),
-      )
-    )
-      return;
-    await repo.change((d) =>
-      Object.assign(d, mergePrivate(d, incoming, pairs)),
-    );
-    s.flash("saved");
-  });
+        return;
+      await repo.change((d) =>
+        Object.assign(d, mergePrivate(d, incoming, pairs)),
+      );
+      s.flash(cloud ? "savedOnDevice" : "saved");
+    },
+    undefined,
+    "",
+    "mergingRecords",
+  );
 }
 </script>
 <template>
-  <section class="account panel mb-5" :aria-busy="wait">
+  <section class="account panel mb-5" :aria-busy="wait" :inert="!!s.operation">
+    <div v-if="wait" class="account-progress" role="status">
+      <span class="save-spinner" aria-hidden="true"></span>{{ s.t("loading") }}
+    </div>
     <div class="bar">
       <strong>{{ cloud ? account : db.user }}</strong>
       <NuxtLink
@@ -697,7 +709,7 @@ async function importData(e: Event) {
       <template v-if="cloud">
         <span role="status"
           ><span
-            v-if="status === 'saving'"
+            v-if="status === 'saving' || status === 'refreshing'"
             class="save-spinner"
             aria-hidden="true"
           ></span
@@ -729,13 +741,20 @@ async function importData(e: Event) {
           accept=".json"
           @change="importData"
       /></label>
-      <button v-if="db.admin" class="outline" @click="toggle('share')">
+      <button
+        v-if="db.admin"
+        class="outline"
+        :disabled="wait || s.busy"
+        @click="toggle('share')"
+      >
         {{ tr("管理展示", "Manage showcase") }}
       </button>
-      <button @click="toggle('password')">
+      <button :disabled="wait || s.busy" @click="toggle('password')">
         {{ tr("修改密碼", "Change password") }}
       </button>
-      <button @click="change('logout')">{{ tr("登出", "Sign out") }}</button>
+      <button :disabled="wait || s.busy" @click="change('logout')">
+        {{ tr("登出", "Sign out") }}
+      </button>
     </div>
     <p v-if="note" role="status">{{ note }}</p>
     <form

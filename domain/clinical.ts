@@ -1,3 +1,4 @@
+import { noteConflict } from "./noteReview";
 import { linkedMedication } from "./medicationMemory";
 import { reportEnglish, type Translate } from "./reportEnglish";
 import { orderTime } from "./model";
@@ -28,7 +29,8 @@ export function describe(
           e.category === "medical_visit" ? e.details.clinicName : undefined,
         )
       : String(v);
-  return Object.entries({ ...e.details, notes: e.notes })
+  const pending = noteConflict(e);
+  const result = Object.entries({ ...e.details, notes: pending ? "" : e.notes })
     .filter(
       ([k, v]) =>
         !["relatedEventIds", ...omit].includes(k) &&
@@ -52,6 +54,13 @@ export function describe(
             (Object.hasOwn(options, k) ? t(String(v)) : text(k, v)),
     )
     .join(separator);
+  return pending
+    ? result +
+        separator +
+        (l === "en"
+          ? "Conflicting note withheld. Review the original in the journal."
+          : "補充觀察與欄位不符，請回日誌核對原文。")
+    : result;
 }
 export type Mode = "quick" | "comprehensive" | "episode";
 export interface SummaryService {
@@ -214,7 +223,15 @@ export const clinical: SummaryService = (
     const day = sourceDay(e);
     const entryText =
       e.category === "symptom" || e.category === "other"
-        ? details(e)
+        ? details(e) +
+          (e.category === "symptom" &&
+          e.details.symptomType === "vomit" &&
+          e.details.phases?.length &&
+          !e.details.intake?.trim()
+            ? l === "en"
+              ? " · Food eaten — Not recorded"
+              : " · 吃了什麼 — 未記錄"
+            : "")
         : [
             (e.category === "elimination" && e.details.kind) ||
             (e.category === "hydration" && e.details.amount == null)

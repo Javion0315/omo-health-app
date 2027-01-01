@@ -16,9 +16,27 @@ import {
   Cat,
 } from "@lucide/vue";
 import { deviceJournal } from "../../infrastructure/cloud";
+import type { Component } from "vue";
+import PanelWait from "../components/PanelWait.vue";
+import NoteReview from "../components/NoteReview.vue";
 import DuplicateReview from "../components/DuplicateReview.vue";
 import { useHealth, repo } from "../store";
 definePageMeta({ key: "health-shell" });
+// The health shell stays mounted across routes. Track the actual panel import
+// rather than finishing the indicator when the router only changes the URL.
+function panel<T extends Component>(loader: () => Promise<{ default: T }>) {
+  return defineAsyncComponent({
+    loader,
+    suspensible: false,
+    delay: 120,
+    loadingComponent: PanelWait,
+    errorComponent: PanelWait,
+  });
+}
+const JournalPanel = panel(() => import("../components/JournalPanel.vue"));
+const EventEditor = panel(() => import("../components/EventEditor.vue"));
+const SummaryPanel = panel(() => import("../components/SummaryPanel.vue"));
+const ProfilePanel = panel(() => import("../components/ProfilePanel.vue"));
 const s = useHealth(),
   { tr, t } = s,
   route = useRoute(),
@@ -40,11 +58,19 @@ const offline = ref(!navigator.onLine),
 function net() {
   offline.value = !navigator.onLine;
 }
-onMounted(() => {
+const initializing = ref(true);
+const english = computed(
+  () => s.lang === "en" || (!s.ready && route.query.lang === "en"),
+);
+onMounted(async () => {
   window.addEventListener("online", net);
   window.addEventListener("offline", net);
-  if (repo.trial && !s.ready) void s.openTrial();
-  else void s.run(async () => {});
+  try {
+    if (repo.trial && !s.ready) await s.openTrial();
+    else await s.run(async () => {});
+  } finally {
+    initializing.value = false;
+  }
 });
 onUnmounted(() => {
   window.removeEventListener("online", net);
@@ -81,7 +107,10 @@ function finishPreview() {
   closeHint.value = true;
 }
 function signIn() {
-  location.assign(s.lang === "en" ? "/?login=1&lang=en" : "/?login=1");
+  location.assign(english.value ? "/?login=1&lang=en" : "/?login=1");
+}
+function retryOpen() {
+  location.reload();
 }
 function resetTrial() {
   if (
@@ -113,10 +142,49 @@ function update() {
 }
 </script>
 <template>
-  <div :class="{ shell: s.pet && !s.creating }">
-    <header>
+  <StartupScreen
+    v-if="!s.ready && !s.error && (initializing || s.busy)"
+    :english="english"
+    :message="
+      repo.trial
+        ? english
+          ? 'Opening shared records…'
+          : '正在整理公開紀錄…'
+        : english
+          ? 'Opening your journal…'
+          : '正在開啟健康日誌…'
+    "
+  >
+    <button
+      v-if="repo.trial && !previewTab"
+      type="button"
+      class="primary"
+      @click="signIn"
+    >
+      {{ english ? "Sign in" : "會員登入" }}
+    </button>
+    <button
+      v-if="previewTab"
+      type="button"
+      class="primary"
+      @click="finishPreview"
+    >
+      {{ english ? "Close preview" : "關閉預覽" }}
+    </button>
+    <small v-if="closeHint">{{
+      english ? "Close this tab to return." : "請關閉此分頁返回管理畫面。"
+    }}</small>
+  </StartupScreen>
+  <div v-else :class="{ shell: s.pet && !s.creating }">
+    <div
+      v-if="s.ready"
+      :key="route.fullPath"
+      class="route-line"
+      aria-hidden="true"
+    ></div>
+    <header :inert="!!s.operation">
       <NuxtLink to="/" class="brand"
-        ><img src="/icons/512.png" alt="" />OMO HEALTH</NuxtLink
+        ><img src="/icons/180.png" alt="" />OMO HEALTH</NuxtLink
       >
       <nav v-if="s.pet && !s.creating">
         <NuxtLink
@@ -142,7 +210,7 @@ function update() {
         >
       </nav>
       <div class="tools">
-        <button @click="toggle">
+        <button :disabled="s.busy" @click="toggle">
           <Languages />{{ tr("English", "繁體中文") }}
         </button>
         <button
@@ -166,6 +234,7 @@ function update() {
         /></NuxtLink>
       </div>
     </header>
+    <NoteReview v-if="s.noteReview" />
     <DuplicateReview v-if="s.review" />
     <main tabindex="-1">
       <aside v-if="repo.trial" class="trial-bar">
@@ -210,7 +279,7 @@ function update() {
           {{ tr("會員登入", "Sign in") }}
         </button>
       </aside>
-      <MemberTools v-if="repo.member" />
+      <LazyMemberTools v-if="repo.member" />
       <div v-if="offline && !repo.member" class="banner">
         <WifiOff />{{
           tr(
@@ -230,7 +299,7 @@ function update() {
           )
         }}
       </button>
-      <div v-if="s.error" role="alert" class="alert" @click="s.error = ''">
+      <div v-if="s.error" role="alert" class="alert">
         {{
           repo.trial && !s.ready
             ? tr(
@@ -239,16 +308,32 @@ function update() {
               )
             : t(s.error)
         }}
-        ×
+        <button
+          class="dismiss-error"
+          :aria-label="tr('關閉提示', 'Dismiss message')"
+          @click="s.error = ''"
+        >
+          ×
+        </button>
       </div>
-      <div v-if="s.saving" class="toast saving-progress" role="status">
-        <span class="save-spinner" aria-hidden="true"></span>{{ t("saving") }}
+      <div
+        v-if="s.operation && !s.error"
+        class="toast saving-progress"
+        role="status"
+      >
+        <span class="save-spinner" aria-hidden="true"></span
+        >{{ t(s.operation) }}
       </div>
       <div v-else-if="s.notice && !s.error" class="toast" role="status">
         <Check />{{ t(s.notice) }}
       </div>
       <div v-if="!s.ready" class="p-8">
-        {{ s.error ? "OMO HEALTH" : t("loading") }}
+        <button
+          class="outline"
+          @click="repo.trial ? resetTrial() : retryOpen()"
+        >
+          {{ tr("重新載入", "Reload") }}
+        </button>
       </div>
       <p v-else-if="repo.trial && !s.pet" role="status">
         {{
@@ -284,7 +369,11 @@ function update() {
                 @click="s.start()"
               >
                 {{ tr("體驗展示模式", "Try the demo") }}<ArrowRight /></button
-              ><button class="outline" @click="s.creating = true">
+              ><button
+                class="outline"
+                :disabled="s.busy"
+                @click="s.creating = true"
+              >
                 <Cat />{{ tr("建立貓咪檔案", "Create cat profile") }}
               </button>
             </div>

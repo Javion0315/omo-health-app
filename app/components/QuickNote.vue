@@ -232,8 +232,8 @@ async function runDemo() {
       spellcheck="false"
       :placeholder="
         tr(
-          '例如：喝水 30 ml，咳嗽兩次',
-          'Example: Drank 30 ml and coughed twice',
+          '說說今天的狀況、貼上筆記，或直接加入照片與報告',
+          'Describe what happened, paste notes or add photos and reports',
         )
       "
     />

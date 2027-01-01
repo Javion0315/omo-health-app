@@ -59,7 +59,19 @@ export function translationKey({
     field === "notes" ? clinic : undefined,
   ]);
 }
+const locationName = z.string().trim().min(1).max(80);
+export const locationSchema = z.strictObject({
+  country: locationName,
+  city: locationName,
+});
+export const placeSchema = locationSchema.extend({ timezone: zone });
+export type Place = z.infer<typeof placeSchema>;
+export const residenceSchema = z
+  .array(placeSchema.extend({ from: z.iso.date().or(z.literal("")) }))
+  .max(100)
+  .refine((rows) => new Set(rows.map((r) => r.from)).size === rows.length);
 export const petSchema = z.strictObject({
+  residences: residenceSchema.optional(),
   id,
   name: required,
   species: z.literal("cat"),
@@ -119,7 +131,7 @@ export const settings = z.strictObject({
   displayTimezone: zone,
   demoMode: z.boolean(),
   activePetId: id.optional(),
-  schemaVersion: z.literal(9),
+  schemaVersion: z.literal(11),
   preferences: z.strictObject({
     separateEventIds: z.array(id).max(10000),
     demoEpisodesSeeded: z.boolean().optional(),
@@ -294,7 +306,9 @@ const variant = <C extends Cat>(c: C) =>
     category: z.literal(c),
     occurredAt: iso.or(z.iso.date()),
     timezone: zone,
+    location: locationSchema.optional(),
     notes: note,
+    originalNote: note.optional(),
     createdAt: iso,
     updatedAt: iso,
     isDemo: z.boolean(),
@@ -313,7 +327,7 @@ const base = z.discriminatedUnion("category", [
 ]);
 export const eventSchema = base
   .refine((e) => {
-    if (e.category !== "symptom") return true;
+    if (e.category !== "symptom") return e.originalNote === undefined;
     const d = e.details;
     if (d.customSymptom && d.symptomType !== "other") return false;
     if (d.symptomType !== "vomit") return !d.phases && !d.intake;

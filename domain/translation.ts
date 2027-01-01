@@ -164,7 +164,56 @@ export function displayTranslation(
     (ai ? "AI draft — " : "") + english + (dual ? "" : "\nOriginal — " + source)
   );
 }
+// Reject a vague draft instead of guessing a replacement in a longer sentence.
+const observationDetails: [RegExp, RegExp][] = [
+  [
+    /舔毛/,
+    /\blick(?:s|ed|ing)?\b.*\b(?:fur|coat|hair)\b|\b(?:fur|coat|hair)[ -]licking\b/i,
+  ],
+  [/抓癢/, /\bscratch(?:es|ed|ing)?\b/i],
+  [/掉毛/, /\bshed(?:s|ding)?\b|\b(?:fur|hair) loss\b/i],
+  [/乾嘔/, /\b(?:retch(?:es|ing|ed)?|dry[ -]heav(?:e[sd]?|ing))\b/i],
+  [/打噴嚏/, /\bsneez(?:e[sd]?|ing)\b/i],
+  [/軟便/, /\b(?:soft|loose) (?:stools?|feces|faeces)\b/i],
+];
+
 export function checkedDraft(source: string, value: string) {
+  // A model may drop the day while retaining the time of day.
+  if (
+    /今天(?:早上|早晨|上午|中午|下午|傍晚|晚上)/.test(source) &&
+    !/\b(today|tonight|this (?:early )?(?:morning|afternoon|evening))\b/i.test(
+      value,
+    )
+  )
+    return "";
+  if (
+    /^(早晨|早上|上午|下午|傍晚|晚上)/.test(source) &&
+    !/今天|昨天|前天|今晚|昨晚|今早|昨早/.test(source) &&
+    /\b(today|yesterday|last night|this (?:early )?(?:morning|afternoon|evening))\b/i.test(
+      value,
+    )
+  )
+    return "";
+  if (
+    /吃完(?:乾糧|罐頭|東西|飯)?就(?:吐|嘔吐)/.test(source) &&
+    !/\b(?:immediately|right|straight) after\b|\bas soon as\b/i.test(value)
+  )
+    return "";
+  if (
+    /喝水|飲水量/.test(source) &&
+    /\b(?:available|availability|supply)\b/i.test(value) &&
+    !/供應|提供/.test(source)
+  )
+    return "";
+  if (observationDetails.some(([zh, en]) => zh.test(source) && !en.test(value)))
+    return "";
+  if (!/[你您妳]/.test(source) && /\b(you|your|yours)\b/i.test(value))
+    return "";
+  if (
+    /不太想吃|不想吃|食慾不振|食欲不振/.test(source) &&
+    /\b(?:not much|nothing|little|no food) to eat\b/i.test(value)
+  )
+    return "";
   if (!source.includes("我") && /\b(i|my|me|we|our|us)\b/i.test(value))
     return "";
   const numbers = (s: string) => s.match(/\d+(?:\.\d+)?/g)?.join("|") ?? "";
@@ -184,14 +233,18 @@ export function checkedDraft(source: string, value: string) {
     units(source) !== units(value)
   )
     return "";
+  const reducedInterest =
+    /^(?:這幾天|今天|最近|昨天)?不太想吃(?:東西|飯)?[。.]?$/.test(source) &&
+    /\b(?:decreased|reduced|little) interest in eating\b/i.test(value);
   if (
+    !reducedInterest &&
     /(?:沒有|未|不|無|沒|否認)/.test(source) !==
-    /\b(no|not|never|without|none|denies|denied)\b|n['’]t\b/i.test(value)
+      /\b(no|not|never|without|none|denies|denied)\b|n['’]t\b/i.test(value)
   )
     return "";
   if (
     /可能|疑似|懷疑|似乎|好像/.test(source) &&
-    !/\b(may|might|possible|possibly|seems?|suspect(?:ed)?|appears?)\b/i.test(
+    !/\b(may|might|possible|possibly|seems?|seeming|suspect(?:ed)?|appears?)\b/i.test(
       value,
     )
   )

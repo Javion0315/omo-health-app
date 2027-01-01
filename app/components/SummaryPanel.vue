@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { translationMemory } from "../../domain/medicationMemory";
 import { translationKey, type TranslationEntry } from "../../domain/model";
+import { genericPhrase } from "../../domain/geminiText";
+import GeminiReview from "./GeminiReview.vue";
 import { trial } from "../../infrastructure/cloud";
 import { reportEnglish, type Translate } from "../../domain/reportEnglish";
 import {
@@ -9,17 +11,24 @@ import {
   medicalField,
   displayTranslation,
 } from "../../domain/translation";
-import { translationCache } from "../../infrastructure/translationAssets";
 import { handoff } from "../../domain/handoff";
 import { overview } from "../../domain/diary";
 import { parseDate } from "@internationalized/date";
 import { today, filterRows, sourceDay } from "../../domain/model";
 import { label, type Lang } from "../../domain/words";
 import { clinical, type Mode } from "../../domain/clinical";
-import { useHealth } from "../store";
+import { courseLines, recent } from "../../domain/continuity";
+import { deviceZone, residence } from "../../domain/places";
+import { kg } from "../../domain/model";
+import { link, useHealth } from "../store";
 const s = useHealth(),
   { tr, t } = s,
   q = useRoute().query;
+const prepare = q.prepare === "1";
+const zone = residence(s.pet!)?.timezone ?? deviceZone();
+const canada =
+  /加拿大|canada/i.test(residence(s.pet!)?.country ?? "") ||
+  /^America\/(Toronto|Vancouver)$/.test(zone);
 const mode = ref<Mode>(q.ep ? "episode" : "quick"),
   epId = ref(String(q.ep || "")),
   ep = computed(() =>
@@ -31,8 +40,8 @@ const auto = computed(() => s.automatic.get(epId.value));
 const reason = ref(""),
   questions = ref(""),
   past = ref(""),
-  lang = ref<Lang>(s.lang),
-  docs = ref(false),
+  lang = ref<Lang>(prepare ? "both" : s.lang),
+  docs = ref(prepare),
   draft = ref(false),
   confirmed = ref(false),
   paper = ref<HTMLElement>();
@@ -61,6 +70,17 @@ function all() {
   chosen.value = rows.value.map((e) => e.id);
 }
 all();
+if (prepare) {
+  const week = recent(s.rows, Date.now(), zone, 7 * 24);
+  const scope = week.length ? week : s.rows.slice(0, 1);
+  const dates = scope.map(sourceDay).sort();
+  if (dates.length) {
+    span.value = 0;
+    from.value = dates[0]!;
+    to.value = dates.at(-1)!;
+    chosen.value = scope.map((e) => e.id);
+  }
+}
 watch([from, to, epId, mode], all);
 const selected = computed(() => {
   const ids = new Set(chosen.value);
@@ -71,6 +91,9 @@ const files = computed(() =>
 );
 
 const router = useRouter();
+const fastLinks = computed(() =>
+  selected.value.filter((e) => s.files(e.id).length),
+);
 const sourceEpisode = typeof q.ep === "string" ? q.ep : "";
 const returnPath = computed(() => {
   if (sourceEpisode)
@@ -137,16 +160,104 @@ const running = ref(false),
   failed = ref(false);
 let worker: Worker | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
-function stopTranslation(error = false) {
+const automatic = ref(true);
+const previewGemini = ref(false);
+const geminiMessage = ref("");
+const panel = ref<HTMLElement>();
+const cloudFields = computed(() =>
+  privatePet.value && draft.value && lang.value !== "zh-TW"
+    ? reports.value.translations.filter(
+        (f) =>
+          [
+            "reason",
+            "followup",
+            "notes",
+            "behavior",
+            "appearance",
+            "intake",
+            "foodName",
+          ].includes(f.field) &&
+          genericPhrase(f.source) &&
+          !s.personalPets.some((p) => p.name && f.source.includes(p.name)) &&
+          !remembered.value.has(f.key) &&
+          !originalOnly.value.has(f.key) &&
+          !edits.value.get(f.key)?.trim() &&
+          (machine.value.has(f.key) ||
+            f.suggestion.startsWith("Original (untranslated):")),
+      )
+    : [],
+);
+const phrases = computed(() =>
+  Array.from(new Set(cloudFields.value.map((f) => f.source))),
+);
+const reviewing = computed(
+  () => previewGemini.value && phrases.value.length > 0,
+);
+function finishGemini(
+  result: Map<string, string>,
+  state: "quota" | "fallback" | "success" | "local",
+) {
+  const fields = cloudFields.value;
+  for (const f of fields) {
+    const value = result.get(f.source);
+    if (value) machine.value.set(f.key, value);
+  }
+  confirmed.value = false;
+  geminiMessage.value = {
+    quota: tr(
+      "Gemini 額度不足或已達使用限制，剩餘文字改用本機翻譯。",
+      "Gemini limit reached. Using on-device translation.",
+    ),
+    fallback: tr(
+      "Gemini 未能完成翻譯，剩餘文字改用本機處理。",
+      "Gemini could not finish. Remaining text is handled on device.",
+    ),
+    success: tr(
+      "已帶入 Gemini 英文草稿，其餘內容由本機處理。請核對原文。",
+      "Gemini drafts added. Other text is handled locally. Check the originals.",
+    ),
+    local: "",
+  }[state];
+  automatic.value = true;
+  previewGemini.value = false;
+}
+watch([lang, draft, () => s.pet?.id], () => {
+  if (!draft.value || lang.value === "zh-TW" || !privatePet.value)
+    previewGemini.value = false;
+});
+watch([lang, draft, selected, reason, questions, past], () => {
+  geminiMessage.value = "";
+});
+watch(previewGemini, () => {
+  confirmed.value = false;
+});
+
+const scheduled = ref(false);
+let autoTimer: ReturnType<typeof setTimeout> | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let generation = 0;
+function resetJob() {
+  generation++;
+  clearTimeout(autoTimer);
   clearTimeout(timer);
+  clearTimeout(idleTimer);
+  scheduled.value = false;
+  running.value = false;
+  failed.value = false;
+  total.value = 0;
+  if (worker) {
+    worker.postMessage({ id: generation, items: [] });
+    idleTimer = setTimeout(() => stopTranslation(), 60000);
+  }
+}
+function stopTranslation(error = false) {
   worker?.terminate();
   worker = undefined;
-  running.value = false;
+  resetJob();
   failed.value = error;
 }
 onBeforeUnmount(() => stopTranslation());
-const reports = computed(() => {
-  const date = today();
+function translator() {
   const fields = new Map<
     string,
     {
@@ -216,6 +327,12 @@ const reports = computed(() => {
       !edit && !remembered.value.has(key) && machine.value.has(key),
     );
   };
+  return { fields, translate };
+}
+// Typing a follow-up question must not regenerate the clinical history.
+const clinicalDraft = computed(() => {
+  const date = today();
+  const { fields, translate } = translator();
   const render = (locale: Lang) =>
     clinical(
       s.pet!,
@@ -228,6 +345,11 @@ const reports = computed(() => {
     );
   const main = render(primary.value);
   const english = bilingual.value ? render("en") : undefined;
+  return { main, english, fields };
+});
+const reports = computed(() => {
+  const { main, english, fields: clinicalFields } = clinicalDraft.value;
+  const { fields, translate } = translator();
   const extra = (key: string, value?: string) =>
     lang.value === "zh-TW" || !value ? "" : translate(key, value);
   const custom = {
@@ -241,7 +363,7 @@ const reports = computed(() => {
     medicalHistory: extra("medicalHistory", past.value),
     followup: extra("followup", questions.value),
   };
-  const translations = [...fields.values()];
+  const translations = [...new Map([...clinicalFields, ...fields]).values()];
   const pending = translations.filter(
     (f) =>
       originalOnly.value.has(f.key) ||
@@ -311,9 +433,11 @@ const aiCount = computed(
     ).length,
 );
 function translateDraft() {
+  scheduled.value = false;
   const list = candidates.value;
-  if (!list.length || running.value) return;
-  confirmed.value = false;
+  if (!list.length || running.value || confirmed.value) return;
+  clearTimeout(idleTimer);
+  const id = ++generation;
   running.value = true;
   progress.value = 0;
   total.value = list.length;
@@ -323,65 +447,85 @@ function translateDraft() {
     timer = setTimeout(() => stopTranslation(true), 120000);
   };
   try {
-    const current = new Worker(
+    const current = (worker ??= new Worker(
       new URL("../../infrastructure/translation.worker.ts", import.meta.url),
       { type: "module" },
-    );
-    worker = current;
+    ));
     current.onerror = () => {
       if (worker === current) stopTranslation(true);
     };
     current.onmessage = ({ data }) => {
-      if (worker !== current) return;
+      if (worker !== current || id !== generation) return;
       if (data.error) {
         stopTranslation(true);
         return;
       }
+      if (data.id !== id) return;
       const f = list[progress.value++]!;
       const value = checkedDraft(f.source, data.value);
-      if (value) {
+      if (
+        value &&
+        !originalOnly.value.has(f.key) &&
+        !edits.value.get(f.key)?.trim() &&
+        !remembered.value.has(f.key)
+      ) {
         machine.value.set(f.key, value);
         confirmed.value = false;
       }
-      if (progress.value === list.length) stopTranslation();
-      else timeout();
+      if (progress.value === list.length) {
+        clearTimeout(timer);
+        running.value = false;
+        idleTimer = setTimeout(() => {
+          worker?.terminate();
+          worker = undefined;
+        }, 60000);
+      } else timeout();
     };
     timeout();
-    current.postMessage(list.map(({ field, source }) => ({ field, source })));
+    current.postMessage({
+      id,
+      items: list.map(({ field, source }) => ({ field, source })),
+    });
   } catch {
     stopTranslation(true);
   }
 }
-let autoTimer: ReturnType<typeof setTimeout> | undefined;
-let generation = 0;
-function resetJob() {
-  generation++;
-  clearTimeout(autoTimer);
-  stopTranslation();
-  total.value = 0;
-}
-onBeforeUnmount(resetJob);
 watch(
-  [draft, lang, selected, reason, questions, past, docs, mode],
-  () => {
-    resetJob();
-    if (!draft.value || lang.value === "zh-TW" || !candidates.value.length)
+  [
+    draft,
+    lang,
+    selected,
+    reason,
+    questions,
+    past,
+    docs,
+    mode,
+    automatic,
+    reviewing,
+  ],
+  (values, previous) => {
+    if (
+      reviewing.value ||
+      !automatic.value ||
+      !draft.value ||
+      lang.value === "zh-TW"
+    ) {
+      stopTranslation();
       return;
-    const id = generation;
-    autoTimer = setTimeout(async () => {
-      if (
-        (await window.caches?.has(translationCache).catch(() => false)) &&
-        id === generation &&
-        !confirmed.value &&
-        !total.value
-      )
-        translateDraft();
-    }, 650);
+    }
+    resetJob();
+    if (!candidates.value.length || confirmed.value) return;
+    const typing =
+      previous[0] && [3, 4, 5].some((i) => values[i] !== previous[i]);
+    if (typing) {
+      scheduled.value = true;
+      autoTimer = setTimeout(translateDraft, 280);
+    } else translateDraft();
   },
   { flush: "post" },
 );
 const blocks = computed(() => {
-  const { main, english } = reports.value;
+  const { main, english } = clinicalDraft.value;
   return (["history", "daily", "visits", "docs"] as const).map((field, i) => ({
     key: ["recent", "measure", "visits", "docs"][i]!,
     rows: main[field].map((text, j) => ({
@@ -390,6 +534,62 @@ const blocks = computed(() => {
     })),
   }));
 });
+const courses = (en: boolean) =>
+  courseLines(
+    selected.value,
+    ep.value ? [ep.value] : s.episodes,
+    (k) => label(k, en ? "en" : "zh-TW"),
+    en,
+  );
+const mainCourse = computed(() => courses(primary.value === "en"));
+const englishCourse = computed(() => (bilingual.value ? courses(true) : []));
+const quickFacts = computed(() => {
+  const weight = selected.value.find((e) => kg(e));
+  const temp = selected.value.find(
+    (e) => e.category === "medical_visit" && e.details.temperatureC,
+  );
+  const meds = selected.value.flatMap((e) =>
+    e.category === "medication" && e.details.drug ? [e.details.drug] : [],
+  );
+  return [
+    [
+      weight ? kg(weight).toFixed(2) + " kg · " + sourceDay(weight) : "",
+      "體重",
+      "Weight",
+    ],
+    [
+      temp?.category === "medical_visit"
+        ? temp.details.temperatureC + " °C · " + sourceDay(temp)
+        : "",
+      "體溫",
+      "Temperature",
+    ],
+    [[...new Set(meds)].join(" / "), "用藥原文", "Medicines (original)"],
+  ] as const;
+});
+const reviewOnly = ref(false);
+function issue(f: { key: string; source: string; suggestion: string }) {
+  if (originalOnly.value.has(f.key)) return "";
+  const value = edits.value.get(f.key)?.trim() || f.suggestion;
+  if (value.startsWith("Original (untranslated):"))
+    return tr("尚無英文，請對照原文", "English missing. Check original");
+  if (!checkedDraft(f.source, value))
+    return tr(
+      "請核對數字、單位、時間與語意",
+      "Check numbers, units, timing and meaning",
+    );
+  if (
+    !remembered.value.has(f.key) &&
+    !edits.value.get(f.key)?.trim() &&
+    /又|再|沒|未|否認|但|不|可能|疑似|好像|[0-9]/.test(f.source)
+  )
+    return tr(
+      "核對次數、否定或不確定語氣",
+      "Check counts, negation or uncertainty",
+    );
+  return "";
+}
+const flags = computed(() => reports.value.translations.filter(issue));
 const medicineKeys = ["drug", "dose", "route", "period", "detailsLabel"];
 const period = computed(() => {
   const days = selected.value.map(sourceDay).sort();
@@ -403,17 +603,41 @@ watch([selected, mode, lang, reason, questions, docs, past], () => {
 watch([mode, from, to, epId, chosen], () => (draft.value = false), {
   deep: true,
 });
+async function expandReport() {
+  const ids = chosen.value;
+  mode.value = mode.value === "quick" ? "comprehensive" : "quick";
+  await nextTick();
+  chosen.value = rows.value.filter((e) => ids.includes(e.id)).map((e) => e.id);
+  await nextTick();
+  await generate();
+}
 async function generate() {
   draft.value = true;
   await nextTick();
-  paper.value?.scrollIntoView();
+  (reviewing.value
+    ? panel.value
+    : (document.getElementById("fast-actions") ?? paper.value)
+  )?.scrollIntoView();
 }
+onMounted(() => {
+  if (prepare && selected.value.length) void generate();
+});
 async function copy() {
   try {
     await navigator.clipboard.writeText(paper.value!.innerText);
     s.flash("copied");
   } catch {
     s.error = "error";
+  }
+}
+function openReview() {
+  const details = document.querySelector<HTMLDetailsElement>(
+    "details.translations",
+  );
+  if (details) {
+    reviewOnly.value = true;
+    details.open = true;
+    details.scrollIntoView();
   }
 }
 function print() {
@@ -424,7 +648,15 @@ function print() {
   <div class="no-print narrow">
     <button class="textlink back" @click="goBack">← {{ returnLabel }}</button>
     <h1>{{ t("vet") }}</h1>
-    <form class="panel mt-5" @submit.prevent="generate">
+    <p v-if="prepare">
+      {{
+        tr(
+          "已選近七天的紀錄，若無則選最近一筆。可調整範圍，附件只列索引。",
+          "Last seven days or the latest entry if empty. Adjust as needed. Attachments are listed only.",
+        )
+      }}
+    </p>
+    <form id="report-settings" class="panel mt-5" @submit.prevent="generate">
       <div class="gridform">
         <label
           >{{ tr("摘要類型", "Summary type")
@@ -496,6 +728,28 @@ function print() {
           }}</label
         >
       </div>
+      <label v-if="lang !== 'zh-TW'" class="check mt-3">
+        <input type="checkbox" v-model="automatic" :disabled="previewGemini" />
+        {{
+          tr(
+            "自動翻譯中文內容。預設使用本機模型，首次需要時下載約 130 MB。",
+            "Translate Chinese automatically. On-device by default, with a download of about 130 MB on first use.",
+          )
+        }}
+      </label>
+      <label class="check mt-3" v-if="privatePet && lang !== 'zh-TW'">
+        <input
+          type="checkbox"
+          v-model="previewGemini"
+          @change="automatic = true"
+        />
+        {{
+          tr(
+            "本次可選用 Gemini（自動篩選，確認後一次翻譯）",
+            "Use Gemini for this draft (review automatically selected phrases once)",
+          )
+        }}
+      </label>
       <details>
         <summary>
           {{
@@ -548,22 +802,48 @@ function print() {
           )
         }}
       </p>
+      <div ref="panel">
+        <GeminiReview
+          v-if="reviewing"
+          :phrases="phrases"
+          @finish="finishGemini"
+        />
+        <p v-else-if="previewGemini" role="status">
+          {{
+            tr(
+              "目前沒有符合條件的文字，未送出資料。使用本機翻譯。",
+              "No eligible text. Nothing sent. Using on-device translation.",
+            )
+          }}
+        </p>
+        <p v-if="geminiMessage" role="status">{{ geminiMessage }}</p>
+      </div>
       <div
-        v-if="candidates.length || running || aiCount || failed"
+        v-if="!reviewing && (candidates.length || running || aiCount || failed)"
         class="ai-review"
       >
-        <button v-if="running" type="button" @click="stopTranslation()">
+        <button
+          v-if="running || scheduled"
+          type="button"
+          @click="
+            automatic = false;
+            stopTranslation();
+          "
+        >
           {{ tr("停止翻譯", "Stop translating") }}
         </button>
         <button
-          v-else-if="candidates.length"
+          v-else-if="candidates.length && !confirmed"
           type="button"
           @click="translateDraft"
         >
           {{ tr("AI 翻譯摘要", "Translate draft with AI") }}
         </button>
         <p role="status">
-          <template v-if="running"
+          <template v-if="scheduled">{{
+            tr("等待輸入完成…", "Waiting for typing to finish…")
+          }}</template>
+          <template v-else-if="running"
             >{{ tr("裝置端翻譯中", "Translating on device") }} {{ progress }} /
             {{ total }}</template
           >
@@ -581,8 +861,8 @@ function print() {
           }}</template>
           <template v-else-if="candidates.length">{{
             tr(
-              "首次下載約 130 MB，之後自動在裝置上翻譯。病歷不會送出。",
-              "First download is about 130 MB. Subsequent drafts translate automatically on device. Records stay local.",
+              "未翻譯的內容保留原文，可在裝置上翻譯或手動修訂。",
+              "Untranslated text is retained. Translate on device or edit manually.",
             )
           }}</template>
         </p>
@@ -620,7 +900,18 @@ function print() {
             )
           }}
         </p>
-        <div v-for="f in reports.translations" :key="f.key">
+        <label class="check"
+          ><input type="checkbox" v-model="reviewOnly" />{{
+            tr("只看需核對項目", "Show items to check")
+          }}
+          · {{ flags.length }}</label
+        >
+        <div
+          v-for="f in reports.translations"
+          :key="f.key"
+          v-show="!reviewOnly || issue(f) || edits.has(f.key)"
+        >
+          <strong v-if="issue(f)" class="review-flag">{{ issue(f) }}</strong>
           <label
             >{{
               f.field === "intake" ? tr("吃了什麼", "Food eaten") : t(f.field)
@@ -660,7 +951,7 @@ function print() {
             type="button"
             class="textlink"
             v-if="remembered.has(f.key)"
-            :disabled="s.busy || running"
+            :disabled="s.busy || saving"
             @click="forget(f.key)"
           >
             {{ tr("已記住 · 移除此譯文", "Saved · Forget translation") }}
@@ -679,12 +970,41 @@ function print() {
       </details>
     </section>
   </div>
-  <template v-if="draft && selected.length"
-    ><article
+  <template v-if="draft && selected.length">
+    <div v-if="prepare" class="no-print actions mt-5" id="fast-actions">
+      <button type="button" class="outline" @click="expandReport">
+        {{
+          mode === "quick"
+            ? tr("完整摘要", "Detailed report")
+            : tr("快速摘要", "Quick report")
+        }}
+      </button>
+      <a class="textlink" href="#report-settings">{{
+        tr("調整摘要", "Adjust summary")
+      }}</a>
+      <button
+        type="button"
+        class="outline"
+        v-if="flags.length"
+        @click="openReview"
+      >
+        {{ tr("核對翻譯", "Check translations") }} · {{ flags.length }}
+      </button>
+      <NuxtLink
+        v-for="e in fastLinks"
+        :key="e.id"
+        :to="link(e)"
+        class="textlink"
+        >{{ s.date(e, false) }} · {{ tr("查看原件", "View originals") }} ({{
+          s.files(e.id).length
+        }})</NuxtLink
+      >
+    </div>
+    <article
       class="panel mt-5"
       ref="paper"
       :lang="primary"
-      :class="{ dual: bilingual }"
+      :class="{ dual: bilingual, canada: prepare && canada }"
     >
       <div class="mast">
         <strong>OMO HEALTH</strong
@@ -704,6 +1024,41 @@ function print() {
         <p>{{ reports.main.profile }}</p>
         <p v-if="reports.english" lang="en">{{ reports.english.profile }}</p>
       </div>
+      <section v-if="mainCourse.length" class="course">
+        <h3>
+          {{ primary === "en" ? "Episode updates" : "病程變化"
+          }}{{ bilingual ? " / Episode updates" : "" }}
+        </h3>
+        <div
+          class="pair"
+          v-for="(line, i) in mainCourse"
+          :key="i"
+          :class="{ englishFirst: prepare && canada }"
+        >
+          <p>{{ line }}</p>
+          <p v-if="bilingual" lang="en">{{ englishCourse[i] }}</p>
+        </div>
+      </section>
+      <section v-if="prepare" class="quick-facts">
+        <div v-for="fact in quickFacts" :key="fact[1]">
+          <strong>{{
+            bilingual
+              ? fact[1] + " / " + fact[2]
+              : primary === "en"
+                ? fact[2]
+                : fact[1]
+          }}</strong>
+          ·
+          {{
+            fact[0] ||
+            (bilingual
+              ? "未記錄 / Not recorded"
+              : primary === "en"
+                ? "Not recorded"
+                : "未記錄")
+          }}
+        </div>
+      </section>
       <section v-if="bilingual && selected.some((e) => handoff(e))">
         <h3>嘔吐就醫卡 / Vomiting handoff</h3>
         <p
@@ -870,7 +1225,7 @@ function print() {
           type="checkbox"
           :checked="confirmed || saving"
           @change="approve"
-          :disabled="running || saving || s.busy"
+          :disabled="reviewing || scheduled || running || saving || s.busy"
         />{{
           tr("已核對摘要與原文", "I reviewed the summary and source text")
         }}</label
@@ -896,6 +1251,36 @@ function print() {
 </template>
 
 <style scoped>
+.course,
+.quick-facts {
+  overflow-wrap: anywhere;
+  padding: 12px 0;
+}
+.review-flag {
+  color: var(--forest);
+}
+@media screen {
+  #fast-actions {
+    scroll-margin-top: 100px;
+  }
+  article.dual.canada .pair {
+    display: grid;
+  }
+  article.dual.canada .pair > p[lang="en"] {
+    order: -1;
+    border: 0;
+    padding: 0;
+  }
+  @media (max-width: 700px) {
+    article.dual.canada .pair {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .englishFirst > p[lang="en"] {
+    order: -1;
+  }
+}
+
 .ai-review {
   margin-block: 1rem;
 }

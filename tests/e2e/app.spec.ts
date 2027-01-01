@@ -504,7 +504,18 @@ test("count conflict blocks saving until the caregiver corrects the ordered bili
   await expect(card).toContainText("2 × 未消化食物 / Undigested food");
   await expect(card).toContainText("2 × 液體 / Liquid");
   await expect(card).toContainText("Not recorded");
-  await save(p);
+  const submit = p.getByRole("button", { name: "儲存", exact: true });
+  await submit.click();
+  const review = p.getByTestId("note-review");
+  await expect(review.locator(".primary")).toBeDisabled();
+  await p.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
+  await submit.click();
+  await review
+    .locator("textarea")
+    .fill("吐了四次，前兩次是未消化食物，後兩次是液體");
+  await review.locator(".primary").click();
+  await expect(p.locator("h1")).toHaveText("健康時間軸");
   await p.reload();
   await expect(
     p.locator(".row").filter({ hasText: "前兩次是未消化食物" }),

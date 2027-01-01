@@ -7,6 +7,7 @@ const props = defineProps<{
   file: FileRow;
   displayLang?: "zh-TW" | "en";
   editable?: boolean;
+  compact?: boolean;
   vomit?: boolean;
   appearance?: string;
 }>();
@@ -16,6 +17,7 @@ defineEmits<{
   remove: [];
   classify: [value: string];
 }>();
+const changing = ref(false);
 const media = ref<HTMLImageElement | HTMLVideoElement>();
 const s = useHealth(),
   url = URL.createObjectURL(props.file.blob),
@@ -55,7 +57,26 @@ onUnmounted(() => URL.revokeObjectURL(url));
                 "Preview unavailable. Download to open.",
               )
       }}</small>
+      <button
+        v-if="compact && editable"
+        type="button"
+        class="textlink"
+        :aria-expanded="changing"
+        @click="changing = !changing"
+      >
+        {{
+          file.documentType === "other"
+            ? file.mimeType.startsWith("video")
+              ? s.tr("影片", "Video")
+              : file.mimeType.startsWith("image")
+                ? s.tr("照片", "Photo")
+                : "PDF"
+            : s.t(file.documentType)
+        }}
+        · {{ changing ? s.tr("收合", "Close") : s.tr("改分類", "Change type") }}
+      </button>
       <select
+        v-show="!compact || changing"
         v-if="editable"
         :aria-label="s.t('documentType')"
         :value="file.documentType"

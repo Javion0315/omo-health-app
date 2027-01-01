@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { deviceZone, placeLabel } from "../../domain/places";
+import { residenceSchema } from "../../domain/model";
 import { breedName } from "../../domain/translation";
 import { cloud } from "../../infrastructure/cloud";
 import { makeAvatar } from "../../infrastructure/avatar";
@@ -61,7 +63,15 @@ async function persist() {
     s.error = "error";
   }
 }
+const invalidPlaces = computed(
+  () => !residenceSchema.safeParse(p.value.residences ?? []).success,
+);
+function addResidence() {
+  const list = (p.value.residences ??= []);
+  list.push({ country: "", city: "", timezone: deviceZone(), from: "" });
+}
 function save() {
+  if (invalidPlaces.value) return;
   if (choosing.value) return;
   s.run(() => repo.profile({ ...p.value, updatedAt: now() }), "/", "saved");
 }
@@ -71,13 +81,20 @@ function personal() {
   else s.creating = true;
 }
 function download() {
-  s.run(async () => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(await backup(s.data));
-    a.download = "omo-health.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-  });
+  s.run(
+    async () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await backup(s.data));
+      a.download = "omo-health.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      // Read-only export needs no journal reload or cloud sync.
+      return false;
+    },
+    undefined,
+    "",
+    "exportingBackup",
+  );
 }
 function upload(e: Event) {
   const el = e.target as HTMLInputElement,
@@ -98,6 +115,7 @@ function upload(e: Event) {
       },
       "/",
       "saved",
+      "restoringBackup",
     );
 }
 function clearAll() {
@@ -179,7 +197,7 @@ function reset() {
     <h2 v-else-if="s.pet" class="mb-3">
       {{ tr("新增貓咪檔案", "Add cat profile") }}
     </h2>
-    <form class="panel" @submit.prevent="save">
+    <form class="panel" :inert="!!s.operation" @submit.prevent="save">
       <div class="photo-editor">
         <button
           type="button"
@@ -272,8 +290,61 @@ function reset() {
           >{{ t(k) }}<textarea v-model="p[k]" maxlength="3000" />
         </label>
       </div>
+      <details
+        class="history"
+        id="residences"
+        :open="$route.query.residences === '1'"
+      >
+        <summary>
+          {{ tr("居住歷程", "Residence history") }} ·
+          {{ p.residences?.length || 0 }}
+        </summary>
+        <p>
+          {{
+            tr(
+              "每次搬家新增一筆。起始日留空代表最早的住所，下一次搬家當天開始使用新地點。既有紀錄不會變動。",
+              "Add a row per move. Leave one start date blank for the earliest home. Each move takes effect on its start date. Existing records stay unchanged.",
+            )
+          }}
+        </p>
+        <section v-for="(r, i) in p.residences" :key="i" class="home-period">
+          <div class="between">
+            <strong>{{
+              r.city ? placeLabel(r) : tr("新地點", "New place")
+            }}</strong>
+            <button
+              type="button"
+              class="textlink"
+              @click="p.residences?.splice(i, 1)"
+            >
+              {{ tr("移除地點", "Remove place") }}
+            </button>
+          </div>
+          <label
+            >{{ tr("開始居住日期", "Move-in date")
+            }}<input type="date" v-model="r.from"
+          /></label>
+          <PlaceFields :place="r" @change-place="Object.assign(r, $event)" />
+        </section>
+        <button
+          type="button"
+          class="outline mt-3"
+          :disabled="(p.residences?.length ?? 0) >= 100"
+          @click="addResidence"
+        >
+          {{ tr("＋ 新增居住地", "＋ Add residence") }}
+        </button>
+      </details>
+      <p v-if="invalidPlaces" role="alert">
+        {{
+          tr(
+            "請填寫國家、城市和時區。起始日期不可重複，僅一筆可留空。",
+            "Complete each place and use distinct start dates. Only one may be blank.",
+          )
+        }}
+      </p>
       <div class="actions">
-        <button class="primary" :disabled="s.busy || choosing">
+        <button class="primary" :disabled="s.busy || choosing || invalidPlaces">
           {{ t(s.saving ? "saving" : "save") }}</button><button
           v-if="fresh"
           type="button"
@@ -316,27 +387,37 @@ function reset() {
           v-else
           >{{ tr("已獲持久儲存權限", "Persistence granted") }}</span
         >
-        <button class="outline" @click="download">
+        <button class="outline" :disabled="s.busy" @click="download">
           {{
             tr("完整備份（JSON 含附件）", "Full JSON backup with files")
           }}</button><label class="outline"
           >{{ tr("還原備份", "Restore backup")
-          }}<input type="file" accept=".json" class="sr-only" @change="upload"
+          }}<input
+            type="file"
+            accept=".json"
+            :disabled="s.busy"
+            class="sr-only"
+            @change="upload"
         /></label>
       </div>
       <div class="actions">
         <button
           v-if="!repo.member"
           class="primary"
+          :disabled="s.busy"
           @click="s.pet?.isDemo ? personal() : s.start()"
         >
           {{
             s.pet?.isDemo
               ? tr("使用個人檔案", "Personal profile")
               : tr("展示模式", "Try demo")
-          }}</button><button v-if="!repo.member" @click="reset">
+          }}</button><button
+          v-if="!repo.member"
+          :disabled="s.busy"
+          @click="reset"
+        >
           {{ tr("重設展示資料", "Reset demo") }}</button
-        ><button class="danger" @click="clearAll">
+        ><button class="danger" :disabled="s.busy" @click="clearAll">
           {{ tr("清除所有資料", "Erase all data") }}
         </button>
       </div>
@@ -378,5 +459,31 @@ function reset() {
   border-radius: 50%;
   background: var(--forest);
   color: white;
+}
+</style>
+
+<style scoped>
+.history {
+  margin: 16px 0;
+  border-block: 1px solid var(--line);
+  padding: 14px 0;
+}
+.history summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--forest);
+}
+.history p {
+  margin: 10px 0;
+  color: var(--muted);
+}
+.home-period {
+  background: var(--pale);
+  border-radius: 14px;
+  padding: 14px;
+  margin: 12px 0;
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
 }
 </style>

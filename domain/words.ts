@@ -65,6 +65,13 @@ const words: Record<string, string> = {
   savedOnDevice: "已加密儲存於此裝置|Saved and encrypted on this device",
   saved: "已儲存|Saved",
   deleted: "已刪除|Deleted",
+  deleting: "刪除中…|Deleting…",
+  switchingPet: "正在切換貓咪…|Switching cats…",
+  mergingRecords: "正在合併紀錄…|Merging records…",
+  exportingBackup: "正在製作備份…|Preparing backup…",
+  restoringBackup: "正在驗證並還原備份…|Checking and restoring backup…",
+  ungrouping: "正在拆開事件…|Ungrouping records…",
+  groupRemoved: "已拆開事件，原始紀錄已保留|Ungrouped. Original records kept.",
   sure: "確定刪除此紀錄及其附件？|Delete this record and its attachments?",
   empty: "還沒有符合的紀錄|No matching records",
   invalid:
@@ -194,7 +201,7 @@ const words: Record<string, string> = {
   overviewLabel:
     "病程重點（依勾選紀錄統計，非發作次數）|Highlights (selected records, not symptom frequency)",
   privacy:
-    "清除瀏覽器資料可能遺失紀錄。本版本為產品展示用途。資料儲存於目前使用的瀏覽器，尚未提供正式醫療資料加密、帳號授權及跨裝置同步。請勿輸入真實個人敏感資訊或醫療文件。|Clearing browser data may erase records. Demo only. Records stay in this browser without application encryption, account access control or device sync. Do not enter sensitive information or real medical documents.",
+    "請定期備份，清除網站資料可能遺失尚未同步的紀錄。摘要預設在裝置翻譯，僅在你確認後將預覽中未排除的文字轉交 Gemini。|Back up regularly. Clearing site data may erase unsynced records. Summaries translate on device by default. Only selected text is sent to Gemini after your confirmation.",
   safety:
     "本產品僅供健康觀察、紀錄整理及就醫溝通使用，不提供醫療診斷、處方或治療建議，亦不能取代獸醫師。若貓咪出現緊急症狀，應優先尋求獸醫協助，不應為了使用本產品而延誤就醫。|For observation and communication only. No diagnosis, prescriptions or treatment advice. This does not replace a veterinarian. In an emergency, seek veterinary care without delay.",
 };

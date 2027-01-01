@@ -9,6 +9,7 @@ export async function inspectReports(batch: HomeFile[]) {
       const kind = documentKind(text);
       if (kind !== "other") attachment.file.documentType = kind;
       attachment.report = reportFields(text);
+      attachment.labSource = text;
     } catch {
       attachment.unreadable = true;
     }

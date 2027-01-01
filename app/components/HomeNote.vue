@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { inspectReports } from "../../infrastructure/visitReports";
+import LabReview from "./LabReview.vue";
 import ReportHint from "./ReportHint.vue";
 import EntryWhen from "./EntryWhen.vue";
-import { Camera, Paperclip } from "@lucide/vue";
-import { stageFiles, type HomeFile } from "../../domain/homeFiles";
+import { Camera, Paperclip, MapPin } from "@lucide/vue";
+import { fileDayHint, stageFiles, type HomeFile } from "../../domain/homeFiles";
 import { useHealth } from "../store";
 import {
   homeDrafts,
@@ -17,7 +18,56 @@ import { now, wall, options } from "../../domain/model";
 const s = useHealth(),
   { t, tr } = s;
 const petId = s.pet!.id;
-const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+import {
+  residence,
+  deviceZone,
+  suggestPlace,
+  placeLabel,
+} from "../../domain/places";
+import { placeSchema, type Place } from "../../domain/model";
+const tz = deviceZone();
+const home = computed(() => residence(s.pet!));
+const localNow = () => wall(now(), home.value?.timezone ?? tz);
+const overrides = ref<(Place | null | undefined)[]>([]);
+const places = computed(() =>
+  items.value.map((d, i) => {
+    const suggestion = suggestPlace(
+      s.pet!,
+      s.rows,
+      d.when,
+      d.kind === "medical_visit" ? d.clinic : "",
+      d.notes,
+    );
+    const choice = overrides.value[i];
+    const selected =
+      choice === undefined ? suggestion.selected : (choice ?? undefined);
+    return {
+      ...suggestion,
+      actual: selected,
+      blocked:
+        (choice === undefined && suggestion.conflict) ||
+        !!(selected && !placeSchema.safeParse(selected).success),
+    };
+  }),
+);
+const missingPlace = computed(() => places.value.some((p) => p.blocked));
+const duplicateCount = ref(0);
+const drag = ref(false);
+const fileSummary = computed(() => {
+  const counts = new Map<string, number>();
+  for (const { file: f } of files.value) {
+    const name =
+      f.documentType !== "other"
+        ? t(f.documentType)
+        : f.mimeType.startsWith("image/")
+          ? tr("照片", "Photo")
+          : f.mimeType.startsWith("video/")
+            ? tr("影片", "Video")
+            : "PDF";
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts].map(([k, v]) => k + " × " + v).join(" · ");
+});
 const notes = ref(""),
   semantic = ref<Intent>(),
   items = ref<HomeDraft[]>([]);
@@ -25,18 +75,167 @@ const files = ref<HomeFile[]>([]),
   loading = ref(false);
 const adjusted = ref(false),
   editing = ref(false);
+import {
+  activeCases,
+  assignContinuation,
+  propose,
+  followPhrase,
+} from "../../domain/continuity";
+const anchor = ref("");
+const linked = ref("");
+const separate = ref(false);
+const proposal = computed(() =>
+  propose(
+    items.value,
+    activeCases(
+      s.rows,
+      s.episodes,
+      s.separate,
+      Date.now(),
+      home.value?.timezone ?? tz,
+    ),
+    places.value[0]?.actual?.timezone ?? tz,
+    anchor.value,
+  ),
+);
+const joined = computed(() =>
+  proposal.value?.target.row.id === linked.value
+    ? proposal.value.target
+    : undefined,
+);
+const awaitingChoice = computed(
+  () =>
+    proposal.value &&
+    !joined.value &&
+    !separate.value &&
+    items.value[0]?.kind === "unknown" &&
+    !editing.value,
+);
+const projected = computed(() => {
+  const a = proposal.value?.target;
+  if (!a || !proposal.value?.count || separate.value) return;
+  const ids = new Set(a.ep?.relatedEventIds ?? [a.row.id]);
+  let total = 0;
+  for (const row of s.rows) {
+    if (
+      !ids.has(row.id) ||
+      row.category !== "symptom" ||
+      row.details.symptomType !== a.kind
+    )
+      continue;
+    if (!row.details.count) return;
+    total += row.details.count;
+  }
+  const extra = joined.value
+    ? Number(items.value[0]?.count)
+    : proposal.value.count;
+  return total && extra ? total + extra : undefined;
+});
+function continueCase(id: string) {
+  if (hasDraft.value && !canLeave()) return;
+  reset();
+  anchor.value = id;
+  document.getElementById("home-note")?.focus();
+}
+function acceptCase() {
+  const target = proposal.value?.target;
+  if (!target || !items.value[0]) return;
+  linked.value = target.row.id;
+  separate.value = false;
+  assignContinuation(items.value[0], target.kind);
+}
+function detach() {
+  linked.value = "";
+  anchor.value = "";
+  separate.value = true;
+  arrange();
+}
 const original = shallowRef<HomeDraft[]>([]);
+const suggestedDay = computed(() =>
+  !notes.value.trim() &&
+  items.value.length === 1 &&
+  items.value[0]?.when === base
+    ? fileDayHint(files.value)
+    : undefined,
+);
+function adoptDay() {
+  const d = items.value[0];
+  if (d && suggestedDay.value) {
+    d.when = suggestedDay.value;
+    adjusted.value = true;
+  }
+}
+function reportCanFill(a: HomeFile) {
+  const d = items.value[a.target],
+    r = a.report;
+  if (!d || !r) return false;
+  return (
+    d.kind === "other" ||
+    d.kind === "unknown" ||
+    (d.kind === "medical_visit" &&
+      Boolean(
+        (r.date && !d.date && d.when === base) ||
+        (r.weight && d.weight === "") ||
+        (r.temperatureC && d.temperature === "") ||
+        (r.clinicName && !d.clinic) ||
+        (r.reason && !d.reason),
+      ))
+  );
+}
 let base = "";
 function arrange() {
   const next = homeDrafts(
     notes.value,
-    base || wall(now(), tz),
+    base || localNow(),
     s.lang,
     semantic.value,
     files.value.length > 0,
   );
+  for (const d of next) {
+    const phrase = followPhrase(d.notes);
+    if (phrase.stopped) assignContinuation(d, phrase.kind ?? "vomit");
+    if (phrase.count && !phrase.kind) {
+      d.kind = "unknown";
+      d.count = "";
+    }
+  }
   const previous = items.value;
   const prior = original.value;
+  if (
+    previous.length !== next.length ||
+    (next.length > 1 && next.some((d, i) => previous[i]?.notes !== d.notes))
+  )
+    overrides.value = [];
+  if (next.length === 1 && next[0]) {
+    const d = next[0];
+    const reports = files.value.flatMap((a) => (a.report ? [a.report] : []));
+    const r = reports[0];
+    // Only fill from a single compatible report. User corrections are applied below.
+    if (
+      r &&
+      reports.length === 1 &&
+      (!r.date || !d.date || d.date === r.date) &&
+      (!d.clinic || !r.clinicName || d.clinic === r.clinicName) &&
+      (d.kind === "medical_visit" ||
+        ((d.kind === "other" || d.kind === "unknown") &&
+          r.clinicName &&
+          r.reason))
+    ) {
+      d.kind = "medical_visit";
+      d.clinic ||= r.clinicName || "";
+      d.reason ||= r.reason || "";
+      if (d.temperature === "" && r.temperatureC)
+        d.temperature = String(r.temperatureC);
+      if (d.weight === "" && r.weight) {
+        d.weight = String(r.weight.value);
+        d.weightUnit = r.weight.unit;
+      }
+      if (r.date && !d.date && d.when === base) {
+        d.date = r.date;
+        d.when = r.time ? r.date + "T" + r.time : r.date;
+      }
+    }
+  }
   const drafts = structuredClone(next);
   for (const [index, d] of drafts.entries()) {
     const exact =
@@ -93,21 +292,25 @@ function arrange() {
     if (next.length <= 1) f.target = 0;
     else if (
       previous.length !== next.length ||
-      previous[f.target]?.kind !== next[f.target]?.kind
+      previous[f.target]?.kind !== next[f.target]?.kind ||
+      previous[f.target]?.notes !== next[f.target]?.notes
     )
       f.target = -1;
   }
   original.value = next;
   items.value = drafts;
+  if (linked.value && !adjusted.value) acceptCase();
 }
 watch(
   notes,
   (value, old) => {
+    linked.value = "";
+    separate.value = false;
     if (!value.trim() && !files.value.length) {
       editing.value = false;
       adjusted.value = false;
     }
-    if (!old.trim() && !files.value.length) base = wall(now(), tz);
+    if (!old.trim() && !files.value.length) base = localNow();
     semantic.value = undefined;
     arrange();
   },
@@ -120,9 +323,14 @@ function recognize(intent?: Intent) {
   }
 }
 function reset() {
+  linked.value = "";
+  anchor.value = "";
+  separate.value = false;
   adjusted.value = false;
   editing.value = false;
   files.value = [];
+  overrides.value = [];
+  duplicateCount.value = 0;
   notes.value = "";
   items.value = [];
   base = "";
@@ -140,19 +348,29 @@ function resume() {
     return;
   adjusted.value = false;
   editing.value = false;
+  overrides.value = [];
   arrange();
 }
+const hasDraft = computed(
+  () => !!notes.value.trim() || loading.value || !!files.value.length,
+);
+watch(
+  hasDraft,
+  (value) => {
+    s.homeDraft = value;
+  },
+  { flush: "sync" },
+);
+onBeforeUnmount(() => {
+  s.homeDraft = false;
+});
 function canLeave() {
-  return (
-    (!notes.value.trim() && !loading.value && !files.value.length) ||
-    confirm(t("discard"))
-  );
+  return !hasDraft.value || confirm(t("discard"));
 }
-defineExpose({ canLeave });
+defineExpose({ canLeave, continueCase });
 onBeforeRouteLeave(canLeave);
 function unload(e: BeforeUnloadEvent) {
-  if (notes.value.trim() || loading.value || files.value.length)
-    e.preventDefault();
+  if (hasDraft.value) e.preventDefault();
 }
 onMounted(() => window.addEventListener("beforeunload", unload));
 onUnmounted(() => window.removeEventListener("beforeunload", unload));
@@ -202,10 +420,58 @@ function needs(d: HomeDraft) {
 const targetMissing = computed(() =>
   files.value.some((a) => !items.value[a.target]),
 );
-async function pick(event: Event) {
+const pendingLabs = reactive(new Set<string>());
+function setPending(id: string, pending: boolean) {
+  if (pending) pendingLabs.add(id);
+  else pendingLabs.delete(id);
+}
+const labProblem = computed(() => {
+  for (const a of files.value)
+    if (a.labText && items.value[a.target]?.kind !== "medical_visit")
+      return tr(
+        "請將檢驗報告指定給就醫紀錄。",
+        "Assign the lab report to a visit.",
+      );
+  for (const [i] of items.value.entries())
+    if (labsFor(i).length > 3000)
+      return tr(
+        "檢驗文字超過 3,000 字，請分開記錄。",
+        "Lab text exceeds 3,000 characters. Split the report.",
+      );
+  return "";
+});
+function labsFor(i: number) {
+  return files.value
+    .filter((a) => a.target === i && a.labText)
+    .map((a) => a.labText)
+    .join("\n");
+}
+function acceptLab(
+  a: HomeFile,
+  text: string,
+  fields: NonNullable<HomeFile["report"]>,
+) {
+  a.labText = text;
+  if (!text) return;
+  a.report = { ...fields, ...a.report };
+  const d = items.value[a.target];
+  if (!d || !["other", "unknown", "medical_visit"].includes(d.kind)) return;
+  useReport(a);
+  d.reason ||= tr("檢查報告", "Laboratory report");
+}
+async function pick(event: Event, scan = false) {
   const el = event.target as HTMLInputElement;
   const input = Array.from(el.files || []);
   el.value = "";
+  await attach(input, scan);
+}
+function paste(event: ClipboardEvent) {
+  const list = Array.from(event.clipboardData?.files ?? []);
+  if (!list.length) return;
+  event.preventDefault();
+  void attach(list);
+}
+async function attach(input: File[], scan = false) {
   if (loading.value || s.busy || !input.length) return;
   loading.value = true;
   s.error = "";
@@ -216,10 +482,31 @@ async function pick(event: Event) {
       files.value,
       s.pet!.isDemo,
     );
-    await inspectReports(batch);
-    if (!base) base = wall(now(), tz);
-    for (const f of batch) if (items.value.length > 1) f.target = -1;
-    files.value.push(...batch);
+    duplicateCount.value = 0;
+    const accepted: HomeFile[] = [];
+    for (const candidate of batch) {
+      const f = candidate.file;
+      let duplicate = false;
+      for (const previous of [...files.value, ...accepted]) {
+        if (
+          previous.file.size !== f.size ||
+          previous.file.mimeType !== f.mimeType
+        )
+          continue;
+        if (await sameBytes(previous.file.blob, f.blob)) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) duplicateCount.value++;
+      else accepted.push(candidate);
+    }
+    await inspectReports(accepted);
+    for (const a of accepted)
+      a.scan = scan || ["blood", "urinalysis"].includes(a.file.documentType);
+    if (!base) base = localNow();
+    for (const f of accepted) if (items.value.length > 1) f.target = -1;
+    files.value.push(...accepted);
     arrange();
   } catch (e) {
     s.error = e instanceof Error && e.message === "limit" ? "limit" : "format";
@@ -227,9 +514,22 @@ async function pick(event: Event) {
     loading.value = false;
   }
 }
+async function sameBytes(a: Blob, b: Blob) {
+  for (let i = 0; i < a.size; i += 1048576) {
+    const [x, y] = await Promise.all(
+      [a, b].map(
+        async (blob) =>
+          new Uint8Array(await blob.slice(i, i + 1048576).arrayBuffer()),
+      ),
+    );
+    if (x!.some((v, n) => v !== y![n])) return false;
+  }
+  return true;
+}
 function removeFile(index: number) {
   files.value.splice(index, 1);
   if (!files.value.length && !notes.value.trim()) reset();
+  else arrange();
 }
 function useReport(a: HomeFile) {
   const d = items.value[a.target],
@@ -265,45 +565,95 @@ function save() {
   if (
     !s.busy &&
     !loading.value &&
+    !pendingLabs.size &&
+    !labProblem.value &&
     !targetMissing.value &&
+    !missingPlace.value &&
     items.value.length &&
     !items.value.some((d) => needs(d) || d.multiple)
   )
-    s.saveHome(items.value, files.value, tz, petId, reset);
+    s.saveHome(
+      items.value.map((d, i) => ({ ...d, labText: labsFor(i) })),
+      files.value,
+      tz,
+      places.value.map((p) => p.actual),
+      petId,
+      reset,
+      joined.value ?? (separate.value ? "separate" : undefined),
+    );
 }
 </script>
 <template>
-  <section class="home-composer panel mt-6">
-    <QuickNote home v-model="notes" @semantic="recognize" />
-    <div class="file-actions">
-      <label class="outline"
-        ><Camera :size="17" />{{ tr("拍照", "Camera")
-        }}<input
-          type="file"
-          class="sr-only"
-          accept="image/*"
-          capture="environment"
-          @change="pick"
-          :disabled="loading || s.busy"
-      /></label>
-      <label class="outline"
-        ><Paperclip :size="17" />{{
-          tr("照片、影片或報告", "Photos, video or PDF")
-        }}<input
-          type="file"
-          multiple
-          class="sr-only"
-          accept=".jpg,.jpeg,.png,.webp,.mov,.mp4,.webm,.pdf"
-          @change="pick"
-          :disabled="loading || s.busy"
-      /></label>
+  <section
+    class="home-composer panel mt-6"
+    :inert="!!s.operation"
+    :class="{ drag }"
+    @paste="paste"
+    @dragover.prevent="drag = true"
+    @dragleave.self="drag = false"
+    @drop.prevent="
+      drag = false;
+      attach(Array.from($event.dataTransfer?.files ?? []));
+    "
+  >
+    <div class="entry-tools">
+      <div v-if="anchor" class="between">
+        <strong
+          >{{ tr("補充近況", "Follow up") }} ·
+          {{ s.rows.find((e) => e.id === anchor)?.notes?.slice(0, 42) }}</strong
+        >
+        <button type="button" class="textlink" @click="detach">
+          {{ tr("取消關聯", "Unlink") }}
+        </button>
+      </div>
+      <QuickNote home v-model="notes" @semantic="recognize" />
+      <div class="file-actions">
+        <label class="outline"
+          ><Camera :size="17" />{{ tr("拍照", "Camera")
+          }}<input
+            type="file"
+            class="sr-only"
+            accept="image/*"
+            capture="environment"
+            @change="pick"
+            :disabled="loading || s.busy"
+        /></label>
+        <label class="outline"
+          ><Paperclip :size="17" />{{
+            tr("照片、影片或報告", "Photos, video or PDF")
+          }}<input
+            type="file"
+            multiple
+            class="sr-only"
+            accept=".jpg,.jpeg,.png,.webp,.mov,.mp4,.webm,.pdf"
+            @change="pick"
+            :disabled="loading || s.busy"
+        /></label>
+        <label class="outline scan-file" style="grid-column: 1/-1"
+          >{{
+            tr("辨識檢驗報告（照片或 PDF）", "Read lab report (photo or PDF)")
+          }}<input
+            class="sr-only"
+            type="file"
+            accept="image/*,application/pdf"
+            @change="pick($event, true)"
+            :disabled="loading || s.busy"
+        /></label>
+      </div>
     </div>
-    <small v-if="files.length" class="attachment-info">{{
-      tr(
-        "原件會隨紀錄保存。照片上限 10 MB、影片 50 MB、PDF 20 MB。",
-        "Originals are saved with this entry. Photos up to 10 MB, video 50 MB, PDF 20 MB.",
-      )
-    }}</small>
+    <div v-if="!items.length && !notes.trim()" class="between location-link">
+      <NuxtLink to="/settings?residences=1#residences" class="textlink"
+        ><MapPin :size="16" />{{
+          home ? placeLabel(home) : tr("設定居住地", "Set residence")
+        }}</NuxtLink
+      >
+      <small>{{ tr("也可拖放或貼上檔案", "Drop or paste files here") }}</small>
+    </div>
+    <small v-if="duplicateCount" role="status"
+      >{{ tr("已略過相同附件", "Skipped identical files") }} ·
+      {{ duplicateCount }}</small
+    >
+    <small v-if="files.length" class="attachment-info">{{ fileSummary }}</small>
     <small v-if="loading" role="status">{{
       tr("正在裝置上整理附件…", "Processing files locally…")
     }}</small>
@@ -318,15 +668,92 @@ function save() {
       </p>
       <template v-else>
         <div class="between review">
-          <strong>{{ tr("確認紀錄", "Review") }} · {{ items.length }}</strong>
+          <strong
+            >{{
+              awaitingChoice
+                ? tr("確認接續的事件", "Choose the episode")
+                : items.some(needs) || missingPlace || targetMissing
+                  ? tr("請補充標示的資訊", "Complete highlighted details")
+                  : tr("確認紀錄", "Review")
+            }}
+            · {{ items.length }}</strong
+          >
           <button type="button" class="textlink" @click="editing = !editing">
             {{ editing ? tr("收合", "Collapse") : tr("調整", "Edit") }}
           </button>
+        </div>
+        <button
+          v-if="suggestedDay"
+          type="button"
+          class="textlink"
+          @click="adoptDay"
+        >
+          {{ tr("使用檔名中的日期", "Use date from filename") }} ·
+          {{ suggestedDay }}
+        </button>
+        <div
+          v-if="proposal && !separate"
+          class="continuation"
+          aria-live="polite"
+        >
+          <strong
+            >{{
+              joined
+                ? tr("將加入病程", "Adding to episode")
+                : tr("接續上一筆？", "Continue this episode?")
+            }}
+            · {{ t(proposal.target.kind) }}</strong
+          >
+          <p>
+            {{ s.date(proposal.target.row) }} ·
+            {{
+              proposal.target.row.notes.slice(0, 80) ||
+              s.title(proposal.target.row)
+            }}
+          </p>
+          <p v-if="proposal.stopped">
+            {{
+              tr(
+                "只記錄近況，不增加發作次數。",
+                "Update only. No new occurrence.",
+              )
+            }}
+          </p>
+          <p v-else-if="proposal.count">
+            {{ tr("新增次數", "Additional occurrences") }} ·
+            {{ joined ? items[0]?.count || t("unknown") : proposal.count }}
+            <strong v-if="projected">
+              · {{ tr("加入後合計", "Total after linking") }} {{ projected }}
+              {{ tr("次", "occurrences") }}</strong
+            >
+          </p>
+          <p v-if="items.length > 1">
+            {{
+              tr(
+                "只關聯第一筆，其餘照常記錄。",
+                "Only the first entry will be linked.",
+              )
+            }}
+          </p>
+          <div class="actions">
+            <button
+              type="button"
+              v-if="!joined"
+              class="outline"
+              @click="acceptCase"
+            >
+              {{ tr("加入同一事件", "Join episode") }}
+            </button>
+            <button type="button" class="textlink" @click="detach">
+              {{ tr("分開記錄", "Keep separate") }}
+            </button>
+          </div>
         </div>
         <VomitWarning v-if="items.some((d) => d.kind === 'vomit')" />
         <fieldset
           v-for="(d, i) in items"
           :key="i"
+          v-show="i !== 0 || !awaitingChoice"
           class="draft"
           :disabled="s.busy"
           @input="adjusted = true"
@@ -370,12 +797,23 @@ function save() {
               }}
             </p>
             <p v-if="items.length > 1">{{ d.notes }}</p>
-            <small v-if="d.when">{{ d.when.replace("T", " ") }}</small>
+            <small v-if="d.when"
+              >{{ d.when.replace("T", " ") }} ·
+              {{
+                places[i]?.actual ? placeLabel(places[i]!.actual!) : tz
+              }}</small
+            >
+            <RecordPlace
+              v-if="
+                editing || places[i]?.conflict || overrides[i] !== undefined
+              "
+              v-model="overrides[i]"
+              :suggestion="places[i]?.selected"
+              :conflict="places[i]?.conflict"
+            />
           </div>
           <div
             v-if="
-              d.kind === 'medical_visit' ||
-              d.date ||
               editing ||
               needs(d) ||
               (adjusted && original[i] && needs(original[i]!))
@@ -404,27 +842,8 @@ function save() {
                 </option>
               </select></label
             >
-            <label
-              v-if="
-                !editing &&
-                d.date &&
-                d.when &&
-                (!original[i]?.when || original[i]?.when.length === 10)
-              "
-              >{{ tr("時間（選填）", "Time (optional)") }}
-              <input
-                type="time"
-                :value="d.when.slice(11)"
-                @input="
-                  d.when = ($event.target as HTMLInputElement).value
-                    ? d.when.slice(0, 10) +
-                      'T' +
-                      ($event.target as HTMLInputElement).value
-                    : d.when.slice(0, 10)
-                "
-            /></label>
             <EntryWhen
-              v-else-if="editing || !original[i]?.when || !d.when"
+              v-if="editing || !original[i]?.when || !d.when"
               v-model="d.when"
               @update:model-value="adjusted = true"
             />
@@ -442,7 +861,7 @@ function save() {
                   maxlength="3000"
                   required
               /></label>
-              <label
+              <label v-if="editing"
                 >{{ t("temperatureC")
                 }}<input
                   type="number"
@@ -543,6 +962,30 @@ function save() {
             </button>
           </div>
         </fieldset>
+        <p v-if="labProblem || pendingLabs.size" role="status">
+          {{
+            labProblem ||
+            tr(
+              "請先核對下方檢驗數值，或取消核對只留原件。",
+              "Review lab values below or cancel to keep only the original.",
+            )
+          }}
+        </p>
+        <button
+          type="submit"
+          class="primary save"
+          :disabled="
+            s.busy ||
+            loading ||
+            pendingLabs.size > 0 ||
+            !!labProblem ||
+            targetMissing ||
+            missingPlace ||
+            items.some(needs)
+          "
+        >
+          {{ s.saving ? s.t("saving") : tr("確認並儲存", "Confirm and save") }}
+        </button>
         <section v-for="(a, i) in files" :key="a.file.id" class="home-file">
           <label v-if="items.length > 1"
             >{{ tr("附件歸屬", "Attach to") }} · {{ a.file.filename }}
@@ -557,6 +1000,7 @@ function save() {
           </label>
           <FileItem
             :file="a.file"
+            compact
             editable
             :vomit="
               items[a.target]?.kind === 'vomit' &&
@@ -570,13 +1014,17 @@ function save() {
             @record="addLook(a, $event)"
             @food="addLook(a, tr('可見食物顆粒', 'Visible food pieces'))"
           />
+          <LabReview
+            :a="a"
+            :auto="!!a.scan"
+            :day="items[a.target]?.when.slice(0, 10) ?? ''"
+            :accepted="a.labText"
+            @pending="setPending(a.file.id, $event)"
+            @accept="(text, info) => acceptLab(a, text, info)"
+          />
           <ReportHint
             :a="a"
-            :can-apply="
-              ['medical_visit', 'other', 'unknown'].includes(
-                items[a.target]?.kind || '',
-              )
-            "
+            :can-apply="reportCanFill(a)"
             @apply="useReport(a)"
           />
           <button
@@ -600,13 +1048,6 @@ function save() {
         <datalist id="home-clinics">
           <option v-for="c in clinics" :key="c" :value="c" />
         </datalist>
-        <button
-          type="submit"
-          class="primary save"
-          :disabled="s.busy || loading || targetMissing || items.some(needs)"
-        >
-          {{ s.saving ? s.t("saving") : tr("確認並儲存", "Confirm and save") }}
-        </button>
       </template>
       <div class="between">
         <button v-if="adjusted" type="button" class="textlink" @click="resume">
@@ -625,6 +1066,51 @@ function save() {
   </section>
 </template>
 <style scoped>
+.continuation {
+  background: #e6efe8;
+  border-radius: 16px;
+  padding: 16px;
+  margin-block: 14px;
+  overflow-wrap: anywhere;
+}
+.continuation .actions {
+  margin-top: 10px;
+}
+.entry-tools {
+  background: var(--pale);
+  padding: 14px;
+  border-radius: 16px;
+}
+.location-link {
+  margin-top: 8px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.location-link a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.drag {
+  outline: 3px dashed var(--forest);
+  outline-offset: -5px;
+}
+.home-file :deep(.file) {
+  margin: 0;
+}
+.home-file :deep(.file img) {
+  width: 58px;
+  height: 58px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.home-file :deep(video) {
+  max-height: 100px;
+}
+.home-file :deep(.file a) {
+  overflow-wrap: anywhere;
+}
+
 .attachment-info {
   display: block;
   color: var(--muted);
@@ -635,6 +1121,10 @@ function save() {
   gap: 8px;
   flex-wrap: wrap;
   margin: 12px 0 0;
+}
+.file-actions .scan-file {
+  flex: 1 0 100%;
+  justify-content: center;
 }
 .file-actions label {
   display: inline-flex;

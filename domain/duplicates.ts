@@ -20,7 +20,7 @@ export type Duplicate = {
 // Compare user-entered fields, not database IDs, creation times or object key order.
 function fields(row: EventRow) {
   return JSON.stringify(
-    [row.category, row.notes, row.details],
+    [row.category, row.notes, row.details, row.originalNote],
     (key, value: unknown) => {
       if (key === "relatedEventIds") return undefined;
       if (typeof value === "string")
@@ -80,7 +80,15 @@ export async function findDuplicates(
 ) {
   const byDay = new Map<string, EventRow[]>();
   const key = (e: EventRow) =>
-    JSON.stringify([e.petId, e.isDemo, e.category, e.timezone, sourceDay(e)]);
+    JSON.stringify([
+      e.petId,
+      e.isDemo,
+      e.category,
+      e.timezone,
+      e.location?.country,
+      e.location?.city,
+      sourceDay(e),
+    ]);
   function indexRow(e: EventRow) {
     const k = key(e);
     if (!byDay.has(k)) byDay.set(k, []);
@@ -194,6 +202,8 @@ function historyKey(e: EventRow) {
     e.petId,
     e.isDemo,
     e.timezone,
+    e.location?.country,
+    e.location?.city,
     sourceDay(e),
     e.category === "weight"
       ? [e.details.weightValue, e.details.unit]
@@ -219,6 +229,7 @@ type Journal = {
 export function mergeProblem(rows: EventRow[], fileCount: number) {
   if (fileCount > 10) return "files";
   if (rows.length < 2) return "selection";
+  if (new Set(rows.map((e) => e.originalNote)).size > 1) return "notes";
   if (
     rows[0]?.category === "weight" &&
     new Set(rows.map((e) => e.notes).filter((s) => s.trim())).size > 1

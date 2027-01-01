@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LabHistory from "./LabHistory.vue";
 import HistoryReview from "./HistoryReview.vue";
 import { Plus, ArrowDownUp } from "@lucide/vue";
 import { cats, filterRows, type EventRow } from "../../domain/model";
@@ -91,6 +92,7 @@ function reset() {
         >{{ t("createSummary") }} →</NuxtLink
       >
     </div>
+    <LabHistory v-if="med" :key="s.pet!.id" />
     <div v-if="med" class="chips">
       <button
         v-for="(k, i) in [

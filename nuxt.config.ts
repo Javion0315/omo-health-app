@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import tailwind from "@tailwindcss/vite";
 import { resolve } from "node:path";
 import { cloudConfig, injectCsp, projectRoot, publicDir } from "./headers.mjs";
 export default defineNuxtConfig({
   compatibilityDate: "2026-01-01",
   ssr: false,
+  spaLoadingTemplate: "spa-loading-template.html",
   nitro: {
     preset: "static",
     output: { dir: resolve(projectRoot, ".output"), publicDir },
@@ -15,7 +17,20 @@ export default defineNuxtConfig({
           route.fileName?.endsWith(".html") &&
           typeof route.contents === "string"
         ) {
-          route.contents = injectCsp(route.contents);
+          // Keep the real entry preload. PDF, lazy panels and inference workers
+          // can load on demand; Workbox still precaches the offline shell.
+          const shell = route.contents.replace(
+            /<link\b[^>]*>/gi,
+            (link: string) => {
+              if (!/\brel="(?:modulepreload|prefetch)"/i.test(link))
+                return link;
+              return /\brel="prefetch"/i.test(link) ||
+                /\.worker[-.]/i.test(link)
+                ? ""
+                : link;
+            },
+          );
+          route.contents = injectCsp(shell);
         }
       },
     },
@@ -62,6 +77,14 @@ export default defineNuxtConfig({
   app: {
     head: {
       title: "OMO HEALTH",
+      style: [
+        {
+          innerHTML: readFileSync(
+            resolve(projectRoot, "app/assets/startup.css"),
+            "utf8",
+          ),
+        },
+      ],
       viewport: "width=device-width,initial-scale=1,viewport-fit=cover",
       link: [
         { rel: "icon", href: "/icons/32.png" },
@@ -98,6 +121,7 @@ export default defineNuxtConfig({
     generateSW: {
       navigateFallback: "/",
       navigateFallbackDenylist: [/^\/(api|auth)\b/],
+      globIgnores: ["semantic/ocr/**"],
       globPatterns: [
         "**/*.{js,css,html,woff2,png,svg,webp}",
         "demo/*.{jpg,pdf,mp4}",

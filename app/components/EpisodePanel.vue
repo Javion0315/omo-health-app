@@ -243,7 +243,7 @@ function follow(a: Episode) {
             ><NuxtLink :to="link(e)">{{ s.title(e) }}</NuxtLink>
             <p>{{ describe(e, s.lang) }}</p>
           </div>
-          <button class="danger" @click="save(a, true)">
+          <button class="danger" :disabled="s.busy" @click="save(a, true)">
             {{
               s.automatic.has(a.id)
                 ? tr("拆開此組", "Separate records")

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { residence, deviceZone } from "../../domain/places";
 import EntryWhen from "./EntryWhen.vue";
 import { observation } from "../../domain/observationText";
 import {
@@ -18,13 +19,16 @@ const s = useHealth(),
   petId = s.pet!.id;
 const parts = computed(() => clauses(props.notes));
 const list = ref<Draft[]>([]);
-const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const tz = deviceZone();
 function reset() {
   list.value = [];
 }
 watch(() => props.notes, reset);
 function review() {
-  list.value = drafts(parts.value, wall(now(), tz));
+  list.value = drafts(
+    parts.value,
+    wall(now(), residence(s.pet!)?.timezone ?? tz),
+  );
 }
 function units(k: Kind) {
   if (k === "weight") return options.unit;

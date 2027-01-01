@@ -39,6 +39,9 @@ export type HomeFile = {
   target: number;
   report?: ReturnType<typeof reportFields>;
   unreadable?: boolean;
+  labSource?: string;
+  labText?: string;
+  scan?: boolean;
 };
 export async function stageFiles(
   input: File[],
@@ -69,4 +72,24 @@ export async function stageFiles(
     result.push({ file, target: 0 });
   }
   return result;
+}
+
+// A filename is only a hint, never a verified capture date.
+export function fileDayHint(files: HomeFile[]) {
+  const dates = new Set<string>();
+  for (const { file, report } of files) {
+    if (report?.date) return;
+    const found = [
+      ...file.filename.matchAll(
+        /(?:^|\D)((?:19|20)\d{2})[-_.]?(\d{2})[-_.]?(\d{2})(?=\D|$)/g,
+      ),
+    ];
+    if (found.length !== 1) return;
+    const day = found[0]!.slice(1).join("-");
+    const ms = Date.parse(day);
+    if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== day)
+      return;
+    dates.add(day);
+  }
+  return dates.size === 1 ? [...dates][0] : undefined;
 }

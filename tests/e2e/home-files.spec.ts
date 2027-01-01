@@ -14,6 +14,9 @@ test("vaccine shorthand stays editable with attachments", async ({
   await expect(h.locator(".draft")).toContainText(
     "第三劑四合一 · 松林動物醫院",
   );
+  await expect(h.getByLabel("體溫")).toHaveCount(0);
+  await expect(h.locator(".draft")).toContainText("38.6");
+  await h.getByText("調整", { exact: true }).click();
   await expect(h.getByLabel("體溫")).toHaveValue("38.6");
   await h.locator("input[type=time]").fill("11:15");
   await h.getByLabel("體溫").fill("38.3");
@@ -96,7 +99,8 @@ test("local text PDF fills only missing visit fields", async ({
   await expect(h.locator(".file select")).toHaveValue("blood", {
     timeout: 15000,
   });
-  await h.getByText("帶入就醫空白欄位").click();
+  await expect(h.locator(".draft")).toContainText("4.7 kg");
+  await h.getByText("調整", { exact: true }).click();
   await expect(h.getByLabel("醫療院所")).toHaveValue("Manual Clinic");
   await expect(h.getByLabel("體溫")).toHaveValue("38.8");
   await expect(h.locator(".draft")).toContainText("4.7 kg");
@@ -112,6 +116,8 @@ test("home accepts date alone and lets the caregiver add or remove time later", 
   await h
     .locator("#home-note")
     .fill("2025/6/3 第三劑四合一 體溫 38.6 松林動物醫院");
+  await expect(h.locator("input[type=time]")).toHaveCount(0);
+  await h.getByText("調整", { exact: true }).click();
   await expect(h.locator("input[type=time]")).toHaveValue("");
   await h.locator("button.save").click();
   await expect(h.locator("#home-note")).toHaveValue("");

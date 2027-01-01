@@ -6,7 +6,9 @@ test("encrypted local saves continue while attachment uploads are stalled", asyn
   baseURL,
   browser,
 }) => {
-  test.setTimeout(80000);
+  test.setTimeout(150000);
+  let holdReads: Promise<void> | undefined;
+  let reads = 0;
   const user = {
     id: crypto.randomUUID(),
     email: "test@example.com",
@@ -80,6 +82,10 @@ test("encrypted local saves continue while attachment uploads are stalled", asyn
           }
           objects.set(key, body);
           return json({ Key: key });
+        }
+        if (p.context() === page.context()) {
+          reads++;
+          await holdReads;
         }
         return route.fulfill({
           headers,
@@ -215,6 +221,73 @@ test("encrypted local saves continue while attachment uploads are stalled", asyn
       .locator("a")
       .click();
     await expect(other.locator(".file")).toHaveCount(3);
+
+    // A warm sign-in reads no storage objects when the revision is unchanged.
+    await reopened.close();
+    const warm = await page.context().newPage();
+    reads = 0;
+    await login(warm, code);
+    await expect(warm.locator(".hero")).toContainText("Nova");
+    await expect(warm.getByText("已同步", { exact: true })).toBeVisible();
+    expect(reads).toBe(0);
+    await warm.close();
+
+    await other.goto("/?login=1");
+    await other.locator(".keybox input[type=password]").fill(code);
+    await other.locator(".keybox button").click();
+    const writer = other.locator(".home-composer");
+    for (const [index, weight] of ["4.21", "4.22", "4.23"].entries()) {
+      await writer
+        .locator("#home-note")
+        .fill("2025/07/" + (10 + index) + " 體重 " + weight + " kg");
+      await writer.getByRole("spinbutton", { name: "體重" }).fill(weight);
+      await writer.getByRole("combobox", { name: "單位" }).selectOption("kg");
+      await writer.locator("button.save").click({ timeout: 5000 });
+      await expect(writer.locator("#home-note")).toHaveValue("");
+      await expect(other.getByText("已同步", { exact: true })).toBeVisible({
+        timeout: 15000,
+      });
+      const reader = await page.context().newPage();
+      let resume!: () => void;
+      holdReads = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      reads = 0;
+      const draft = reader.locator("#home-note");
+      try {
+        await login(reader, code);
+        await expect.poll(() => reads).toBeGreaterThan(0);
+        await expect(reader.locator(".hero")).toContainText("Nova");
+        await expect(reader.locator(".hero")).not.toContainText(weight + " kg");
+        await expect(reader.getByText(/先顯示本機紀錄/)).toBeVisible();
+        if (index > 0) await draft.fill("體重 4.77 kg");
+        if (index === 2) {
+          const form = reader.locator(".home-composer");
+          await form.locator("button.save").click({ timeout: 5000 });
+          await expect(draft).toHaveValue("");
+        }
+      } finally {
+        holdReads = undefined;
+        resume();
+      }
+      if (index === 0) {
+        await expect(reader.locator(".hero")).toContainText(weight + " kg", {
+          timeout: 15000,
+        });
+        await expect(reader.getByText("已同步", { exact: true })).toBeVisible();
+      } else if (index === 1) {
+        await expect(reader.getByText(/雲端有新版/)).toBeVisible({
+          timeout: 15000,
+        });
+        await expect(draft).toHaveValue("體重 4.77 kg");
+      } else {
+        await expect(reader.getByText(/裝置與雲端都有更新/)).toBeVisible({
+          timeout: 15000,
+        });
+        await expect(reader.locator(".hero")).toContainText("4.77 kg");
+      }
+      await reader.close();
+    }
   } finally {
     await other.close();
   }

@@ -19,8 +19,11 @@ const s = useHealth();
       <NuxtLink :to="link(e)" class="flex items-center gap-3 grow min-w-0"
         ><i :class="e.category"><component :is="icons[e.category]" /></i>
         <div class="grow min-w-0">
-          <strong class="block truncate">{{ s.title(e) }}</strong
-          ><small>{{ s.date(e) }} · {{ s.t(e.category) }}</small
+          <strong class="block truncate">{{ s.title(e) }}</strong><small
+            >{{ s.date(e) }} · {{ s.t(e.category)
+            }}<span v-if="e.location">
+              · {{ e.location.country }} · {{ e.location.city }}</span
+            ></small
           ><span v-if="e.notes" class="block truncate muted">{{
             e.notes
           }}</span>

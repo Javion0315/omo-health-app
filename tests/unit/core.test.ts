@@ -248,7 +248,7 @@ it("opens a v1 IndexedDB snapshot repeatedly and upgrades on next write", async 
     }
     await repo.profile(p);
     const stored = await db.table("state").get("local");
-    expect(stored.data.settings.schemaVersion).toBe(9);
+    expect(stored.data.settings.schemaVersion).toBe(11);
     expect((await repo.read()).events).toEqual(data.events);
   } finally {
     db.close();
@@ -375,7 +375,7 @@ it("upgrades v8 without dropping preferences and round trips private translation
     },
   };
   const journal = await restore(new Blob([JSON.stringify(original)]));
-  expect(journal.settings.schemaVersion).toBe(9);
+  expect(journal.settings.schemaVersion).toBe(11);
   expect(journal.settings.preferences).toEqual(original.settings.preferences);
   const item = { field: "drug", source: "測試藥品", english: "Sample product" };
   journal.pets[0]!.translations = [item];
@@ -387,4 +387,86 @@ it("upgrades v8 without dropping preferences and round trips private translation
   expect(copy.events).toEqual(journal.events);
   copy.pets[0]!.translations!.push(item);
   await expect(restore(await backup(copy))).rejects.toThrow();
+});
+
+it("migrates v9 without guessing a place and round trips per-pet history and fixed event locations", async () => {
+  const d = await restore(
+    new Blob([
+      JSON.stringify({
+        ...data,
+        files: [],
+        settings: { ...data.settings, schemaVersion: 9 },
+      }),
+    ]),
+  );
+  expect(d.settings.schemaVersion).toBe(11);
+  expect(d.events[0]!.location).toBeUndefined();
+  expect(d.pets[0]!.residences).toBeUndefined();
+  const home = {
+    country: "Canada",
+    city: "Toronto",
+    timezone: "America/Toronto",
+    from: "2024-09-01",
+  };
+  d.pets[0]!.residences = [home];
+  d.events[0]!.location = { country: "Taiwan", city: "Taipei" };
+  const result = await restore(await backup(d));
+  expect(result).toEqual(d);
+  d.pets[0]!.residences.push({ ...home, city: "Ottawa" });
+  await expect(restore(await backup(d))).rejects.toThrow();
+});
+
+it("migrates v10 without rewriting raw notes and keeps corrections out of shared originals", async () => {
+  const raw = "吐了五次，前兩次是未消化食物，後兩次是液體";
+  const corrected = raw.replace("後兩次", "後三次");
+  const symptom = eventSchema.parse({
+    ...e,
+    notes: raw,
+    details: {
+      symptomType: "vomit",
+      count: 5,
+      phases: [
+        { count: 2, content: "undigested" },
+        { count: 3, content: "liquid" },
+      ],
+    },
+  });
+  const journal = await restore(
+    new Blob([
+      JSON.stringify({
+        ...data,
+        files: [],
+        events: [symptom],
+        settings: { ...data.settings, schemaVersion: 10 },
+      }),
+    ]),
+  );
+  expect(journal.settings.schemaVersion).toBe(11);
+  expect(journal.events[0]).toEqual(symptom);
+  for (const lang of ["zh-TW", "en"] as const) {
+    const result = JSON.stringify(
+      clinical(p, journal.events, [], lang, "quick", "2026-10-21"),
+    );
+    expect(result).not.toContain(raw);
+    expect(result).toContain(
+      lang === "en" ? "Conflicting note" : "請回日誌核對原文",
+    );
+  }
+  journal.events[0] = eventSchema.parse({
+    ...symptom,
+    originalNote: raw,
+    notes: corrected,
+  });
+  const copy = await restore(await backup(journal));
+  expect(copy.events).toEqual(journal.events);
+  expect(
+    JSON.stringify(
+      clinical(p, copy.events, [], "zh-TW", "quick", "2026-10-21"),
+    ),
+  ).toContain(corrected);
+  expect(
+    JSON.stringify(
+      clinical(p, copy.events, [], "zh-TW", "quick", "2026-10-21"),
+    ),
+  ).not.toContain(raw);
 });
